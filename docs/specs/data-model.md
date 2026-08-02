@@ -18,6 +18,7 @@ class Observation:
     unit: UnitId              # Explicit. Never inferred at use time.
     provenance: Provenance    # See §3
     flags: frozenset[Flag]    # ESTIMATED, PROVISIONAL, IMPUTED, BREAK_IN_SERIES
+    uncertainty: Uncertainty | None   # Interval where the source provides one
 ```
 
 Design commitments, each of which prevents a specific class of silent error:
@@ -29,6 +30,18 @@ Design commitments, each of which prevents a specific class of silent error:
 **`flags` preserve source qualifications.** Statistical agencies mark estimates, provisional figures, and breaks in series. Discarding those marks loses information that matters: a structural break flagged by the source is exactly what the time-series module should know about, and a hypothesis resting on imputed values deserves a caveat.
 
 **Frozen.** Observations are never mutated. A correction is a new observation with a new provenance record, and the old one is retained. This is what makes a dataset version reproducible after the fact.
+
+**Uncertainty is optional but present in the type.** Most sources publish point estimates and leave it `None`. Some do not: IHME's health estimates carry confidence intervals, and V-Dem's institutional indicators are expert-coded judgments with credible intervals — for those, the interval *is* the measurement, and discarding it would misrepresent an estimate as an observation. The field is on the core type from the start because adding it later would mean rewriting every stored observation and every module signature.
+
+```python
+@dataclass(frozen=True)
+class Uncertainty:
+    lower: float
+    upper: float
+    kind: UncertaintyKind    # CONFIDENCE_95 / CREDIBLE_95 / EXPERT_RANGE / ...
+```
+
+Modules may ignore it, and most initially will. But a hypothesis resting on indicators whose intervals span the effect being claimed deserves a caveat, and that check is impossible if the data was discarded at ingestion.
 
 ## 2. `Period`
 
@@ -116,5 +129,5 @@ Balancing strategy is a parameter of extraction, never a default. Listwise delet
 
 - **Subnational entities.** The schema assumes country-level. Regional data (US states, EU NUTS regions) would enrich analysis considerably. The `EntityId` type is designed to accommodate a hierarchy; the resolution rules are unspecified.
 - **Firm-level nodes.** The brief mentions firms "where available". Ownership and supply-chain data is mostly proprietary; deferred until a licensable source is identified.
-- **Uncertainty on values.** Some sources publish confidence intervals, and V-Dem's institutional indicators are expert-coded judgments with genuine uncertainty rather than measurements. `Observation` has no uncertainty field. Adding one later is a breaking change, so it needs a decision before implementation begins — and the wide Phase 1 sweep strengthens the case, since it brings in several sources where uncertainty is intrinsic rather than incidental.
+- **Uncertainty propagation.** ~~Whether `Observation` carries uncertainty~~ — **resolved 2026-08-02:** it does, as an optional field (§1). What remains open is how uncertainty propagates through analysis: whether symbolic regression should weight observations by interval width, and whether a hypothesis whose effect size is smaller than its inputs' intervals should be automatically caveated. Deferred to Phase 2, when there is a module to propagate it through.
 - **Curation coverage targets.** How much of each layer must reach `CURATED` before automated search over that layer is meaningful. A layer with three curated indicators will produce thin results and may mislead about what the data can support.

@@ -30,3 +30,8 @@ Manifest.toml
 Thumbs.db
 .idea/
 .vscode/
+
+# Editable-install artifacts
+*.pth
+build/
+dist/

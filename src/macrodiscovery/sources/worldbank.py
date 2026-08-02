@@ -1,0 +1,177 @@
+"""World Bank WDI connector.
+
+The breadth backbone: no API key, ~1,400 indicators, ~200 countries, back to
+1960. Three traps this connector is careful about, all documented in
+`docs/specs/data-sources.md` section 3:
+
+* Responses mix countries with aggregates (EU, OECD, income groups, "World") in
+  one payload. Aggregates are identified here and tagged, never silently mixed
+  into a country-level panel.
+* Coverage is deeply unbalanced across time.
+* Currency series come in current US$, constant US$, current LCU and PPP
+  variants that are distinct indicators, never interchangeable.
+
+Returns raw records only. Interpretation happens in the harmonizer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+from ..types import Layer, SourceId
+from .base import DataSource, SeriesDescriptor
+from .cache import CachedResponse
+
+WORLDBANK = SourceId("worldbank")
+
+# The World Bank marks aggregates by putting them in the "Aggregates" region.
+AGGREGATE_REGION = "Aggregates"
+
+
+@dataclass(frozen=True, slots=True)
+class WBRecord:
+    """One raw WDI observation, before harmonization."""
+
+    indicator: str
+    country_iso3: str
+    country_name: str
+    date: str
+    value: float | None
+    obs_status: str
+    decimal: int
+    unit: str
+    last_updated: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class WBEntity:
+    """One entity from the country endpoint, with its aggregate marking."""
+
+    iso3: str
+    iso2: str
+    name: str
+    region: str
+    income_level: str
+    is_aggregate: bool
+
+
+class WorldBankSource(DataSource):
+    id = WORLDBANK
+    base_url = "https://api.worldbank.org/v2"
+    rate_limit_seconds = 0.2
+    layers = frozenset(
+        {
+            Layer.MONETARY,
+            Layer.PRODUCTION,
+            Layer.COMPOSITION,
+            Layer.ENVIRONMENT,
+            Layer.HEALTH,
+            Layer.INNOVATION,
+            Layer.INSTITUTIONS,
+            Layer.FINANCIAL,
+        }
+    )
+
+    PER_PAGE = 1000
+
+    def catalog(self, *, refresh: bool = False) -> Iterable[SeriesDescriptor]:
+        """Every WDI indicator the API lists.
+
+        Roughly 1,500 entries; this is what makes a wide sweep possible without
+        naming each series in advance.
+        """
+        for resp in self.fetch_paginated(
+            "indicator", {"format": "json", "per_page": self.PER_PAGE}, refresh=refresh
+        ):
+            payload = resp.json()
+            if len(payload) < 2 or not payload[1]:
+                continue
+            for row in payload[1]:
+                yield SeriesDescriptor(
+                    native_id=row["id"],
+                    name=row["name"],
+                    source=self.id,
+                    unit_hint=row.get("unit") or "",
+                    description=(row.get("sourceNote") or "")[:2000],
+                    extra={
+                        "source": (row.get("source") or {}).get("value"),
+                        "topics": [t.get("value") for t in row.get("topics") or []],
+                    },
+                )
+
+    def entities(self, *, refresh: bool = False) -> list[WBEntity]:
+        """All entities, with aggregates marked.
+
+        The aggregate flag matters: 78 of ~295 entries are aggregates, and
+        including them in a cross-country panel is the easiest way to
+        contaminate it.
+        """
+        out: list[WBEntity] = []
+        for resp in self.fetch_paginated(
+            "country", {"format": "json", "per_page": self.PER_PAGE}, refresh=refresh
+        ):
+            payload = resp.json()
+            if len(payload) < 2 or not payload[1]:
+                continue
+            for row in payload[1]:
+                region = (row.get("region") or {}).get("value", "").strip()
+                out.append(
+                    WBEntity(
+                        iso3=row["id"],
+                        iso2=row.get("iso2Code", ""),
+                        name=row["name"].strip(),
+                        region=region,
+                        income_level=(row.get("incomeLevel") or {}).get("value", "").strip(),
+                        is_aggregate=region == AGGREGATE_REGION,
+                    )
+                )
+        return out
+
+    def series(
+        self,
+        indicator: str,
+        *,
+        entities: str = "all",
+        start: int | None = None,
+        end: int | None = None,
+        refresh: bool = False,
+    ) -> Iterator[tuple[WBRecord, CachedResponse]]:
+        """Observations for one indicator.
+
+        Yields each record with the response it came from, so the harmonizer can
+        build provenance pointing at the exact cached payload.
+        """
+        params: dict[str, Any] = {"format": "json", "per_page": self.PER_PAGE}
+        if start is not None or end is not None:
+            params["date"] = f"{start or 1960}:{end or 2100}"
+
+        endpoint = f"country/{entities}/indicator/{indicator}"
+        for resp in self.fetch_paginated(endpoint, params, refresh=refresh):
+            payload = resp.json()
+            if len(payload) < 2 or not payload[1]:
+                continue
+            last_updated = payload[0].get("lastupdated")
+            for row in payload[1]:
+                yield (
+                    WBRecord(
+                        indicator=row["indicator"]["id"],
+                        country_iso3=row.get("countryiso3code") or "",
+                        country_name=(row.get("country") or {}).get("value", ""),
+                        date=row["date"],
+                        value=row["value"],
+                        obs_status=row.get("obs_status") or "",
+                        decimal=row.get("decimal") or 0,
+                        unit=row.get("unit") or "",
+                        last_updated=last_updated,
+                    ),
+                    resp,
+                )
+
+    def total_pages(self, response: CachedResponse) -> int | None:
+        payload = response.json()
+        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+            pages = payload[0].get("pages")
+            return int(pages) if pages else None
+        return None
