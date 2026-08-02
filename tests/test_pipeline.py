@@ -182,8 +182,29 @@ class TestStore:
             r = by_key[(str(o.entity), o.period.year)]
             assert r.value == o.value
             assert r.unit == o.unit
-            assert r.provenance.raw_cache_ref == o.provenance.raw_cache_ref
-            assert r.provenance.source_release == o.provenance.source_release
+            # Compare provenance whole: asserting field-by-field is how a
+            # dropped field survives a passing test.
+            assert r.provenance == o.provenance
+
+    def test_transformations_survive_roundtrip(
+        self, tmp_path: Path, source: WorldBankSource,
+        registries: tuple[EntityRegistry, IndicatorRegistry],
+    ) -> None:
+        """Transformations are the replayable half of provenance.
+
+        Without them, `raw_cache_ref` points at a payload nobody can turn back
+        into the stored value -- which is most of what provenance is for.
+        """
+        entities, indicators = registries
+        h = WorldBankHarmonizer(entities, indicators)
+        original = list(h.harmonize(source.series("NY.GDP.MKTP.CD", start=2015, end=2016)))
+        store = ObservationStore(tmp_path / "store")
+        store.write(original)
+
+        for r in store.observations():
+            kinds = [t.kind for t in r.provenance.transformations]
+            assert "entity_resolve" in kinds
+            assert all(t.detail for t in r.provenance.transformations)
 
     def test_dataset_version_is_stable_and_sensitive(
         self, tmp_path: Path, source: WorldBankSource,

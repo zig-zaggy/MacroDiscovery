@@ -28,6 +28,7 @@ from ..types import (
     Period,
     Provenance,
     SourceId,
+    Transformation,
     Uncertainty,
     UncertaintyKind,
     Unit,
@@ -108,6 +109,14 @@ def _from_row(r: pd.Series) -> Observation:
             request_fingerprint=r["prov_fingerprint"],
             raw_cache_ref=r["prov_cache_ref"],
             source_release=_opt("prov_release"),  # type: ignore[arg-type]
+            transformations=tuple(
+                Transformation(
+                    kind=t["kind"],
+                    detail=t["detail"],
+                    applied_at=datetime.fromisoformat(t["at"]),
+                )
+                for t in json.loads(r["prov_transformations"] or "[]")
+            ),
         ),
         flags=flags,
         uncertainty=unc,
