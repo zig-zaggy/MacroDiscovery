@@ -1,0 +1,35 @@
+# ADR-0005: Licensing and openness
+
+**Status:** proposed — needs a decision from the project owner · **Date:** 2026-08-02
+
+## Context
+
+MacroDiscovery is described as "an open research framework" intended as "reusable scientific infrastructure for economists, quantitative researchers, and data scientists." Two licensing questions follow: the code license, and what may be redistributed from upstream data sources.
+
+## Decision
+
+**Code: proposed MIT.** Permissive licensing maximizes adoption as research infrastructure, allows use inside proprietary research settings, and imposes no friction on academic users. Not yet ratified — this is the one open item in the foundation that needs the project owner's call.
+
+**Data: no redistribution until reviewed per source.** The raw cache stays local. Any published dataset artifact requires a source-by-source terms review first.
+
+## Rationale
+
+For infrastructure meant to be adopted, permissive beats copyleft: a bank's research desk or a central bank using this internally is a success, and GPL would exclude that use for no gain to the project. The reciprocity copyleft buys matters most for end-user applications, which this is not.
+
+The data question is separate and more constrained, because the terms are not ours to choose. World Bank data is largely CC BY 4.0 with attribution required. FRED aggregates series whose terms vary by originating provider — some are not redistributable, and FRED's terms are not uniform across its 800k series. OWID is CC BY, but it compiles upstream sources with their own terms, so OWID's license does not by itself settle what may be redistributed.
+
+The safe default is therefore: cache locally, distribute code and the *recipes* for fetching data, not the data itself. This costs reproducibility convenience — a reviewer must re-fetch rather than download a pinned dataset — which is a real loss, and the mitigation is that the request fingerprint and transformation record make re-fetching deterministic.
+
+## Consequences
+
+Permissive code licensing means a fork could be commercialized without contributing back. Accepted; adoption matters more here than reciprocity.
+
+No redistributable dataset means reproduction requires network access and API keys, and results can drift if a source revises data between fetches. This is why `source_release` and vintage handling matter, and it strengthens the case for preferring vintage-aware sources where available.
+
+**Open items:** ratify MIT; review each source's terms before publishing any dataset artifact; determine whether a derived-indicator dataset (network centralities, which are computed rather than copied) is distributable where the underlying data is not.
+
+## Alternatives rejected
+
+**GPL/AGPL** — ensures contributions flow back, excludes much of the intended institutional audience.
+
+**Redistribute cached data for convenience** — much better reproducibility, and likely violates several sources' terms. Not acceptable without a per-source review.

@@ -1,0 +1,32 @@
+# Data cache — raw source responses and derived stores are never committed.
+# See ADR-0005: upstream licensing does not permit redistribution.
+data/
+cache/
+*.parquet
+
+# Secrets — FRED requires an API key.
+.env
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Julia (PySR backend)
+*.jl.cov
+Manifest.toml
+
+# Notebooks
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

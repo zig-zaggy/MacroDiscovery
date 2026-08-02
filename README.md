@@ -1,0 +1,63 @@
+# MacroDiscovery
+
+An open research framework for computational macroeconomics. Its goal is not to replace economic theory, but to augment it with modern computational tools.
+
+Many macroeconomic models are constrained by mathematical tractability and data availability. Global datasets, symbolic regression, network science, and AI orchestration make it possible to explore new hypotheses systematically while remaining grounded in scientific validation.
+
+MacroDiscovery generates **candidate relationships worthy of theoretical and empirical investigation**. It does not claim to discover immutable economic laws.
+
+## Two modes
+
+**Exploratory** — no question needed. Sweep a scoped slice of the graph, search for relationships, put every candidate through the validation gauntlet, and report what survives with its full provenance and search-size context. Runs unattended, and is useful on its own.
+
+**Question-driven** — the longer-term goal. A researcher asks *"Why has productivity growth slowed since 2005?"*, and the platform tests the premise (was there a 2005 break, and where?), builds the country/sector network, runs symbolic regression and causal discovery, finds structural breaks, searches the literature, then generates **competing hypotheses** and ranks them on predictive ability, robustness, theoretical plausibility, and novelty.
+
+The second is the first with a scope filter, a premise test, and a synthesis stage on top — not a rewrite. The output in both cases is ranked candidates for a researcher to judge, never an answer. See [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md).
+
+## Research philosophy
+
+- Interpretability over black-box prediction.
+- Mechanistic hypotheses over curve fitting.
+- Reproducibility and complete data provenance.
+- Falsifiability and robustness.
+- Human-in-the-loop scientific reasoning.
+
+These are not slogans; each has a concrete enforcement point in the design. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for where each principle is enforced in code.
+
+## Status
+
+**Design phase.** This repository currently contains specifications, not an implementation. The documents below define the contracts that the first implementation pass will satisfy.
+
+| Document | Purpose |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System shape, layers, data flow, package layout |
+| [`docs/specs/data-model.md`](docs/specs/data-model.md) | Observation records, provenance, indicator registry, panel schema |
+| [`docs/specs/knowledge-graph.md`](docs/specs/knowledge-graph.md) | Temporal knowledge graph: node/edge types, storage, queries |
+| [`docs/specs/module-contract.md`](docs/specs/module-contract.md) | The `AnalyticalModule` interface every analysis plugs into |
+| [`docs/specs/hypothesis-engine.md`](docs/specs/hypothesis-engine.md) | Symbolic regression: the first module, and its pluggable backends |
+| [`docs/specs/validation.md`](docs/specs/validation.md) | The falsification gauntlet every hypothesis must survive |
+| [`docs/specs/data-sources.md`](docs/specs/data-sources.md) | World Bank WDI, FRED, and OWID connectors |
+| [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md) | Exploratory sweeps, and the question-driven "AI scientist" target |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased plan from thin slice to full framework |
+| [`docs/adr/`](docs/adr/) | Architecture decision records — what was chosen and why |
+
+## Reading order
+
+New to the project? Read in this order:
+
+1. This README — what the project is for.
+2. `docs/ARCHITECTURE.md` — how the pieces fit.
+3. `docs/specs/module-contract.md` — the central abstraction; everything else is either a producer or a consumer of it.
+4. Whichever spec covers the part you're working on.
+
+## Scope discipline
+
+Two failure modes would make this project worthless, and the design guards against both:
+
+**Producing confident nonsense.** With thousands of indicators and a search over functional forms, spurious relationships are not a risk — they are a certainty. Every candidate relationship passes through the validation gauntlet in `docs/specs/validation.md` before it is ever called a hypothesis, and results carry the multiple-comparisons context needed to interpret them.
+
+**Producing unfalsifiable claims.** A hypothesis that cannot fail a test is not a scientific output. Every hypothesis records, at the moment it is proposed, what evidence would refute it.
+
+## License
+
+TBD — intended to be open. See [ADR-0005](docs/adr/0005-licensing-and-openness.md).

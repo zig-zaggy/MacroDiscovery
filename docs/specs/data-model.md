@@ -1,0 +1,106 @@
+# Spec: Data model
+
+**Status:** design · **Depends on:** nothing · **Consumed by:** `knowledge-graph.md`, `data-sources.md`, every module
+
+The canonical representation of a measured value, the metadata that makes it interpretable, and the provenance that makes it reproducible.
+
+## 1. `Observation`
+
+The atomic record. One measurement of one indicator for one entity at one time.
+
+```python
+@dataclass(frozen=True)
+class Observation:
+    entity: EntityId          # ISO-3166 alpha-3, or a graph node id
+    indicator: IndicatorId    # Registry key — see §4
+    period: Period            # Year, quarter, or month; see §2
+    value: float
+    unit: UnitId              # Explicit. Never inferred at use time.
+    provenance: Provenance    # See §3
+    flags: frozenset[Flag]    # ESTIMATED, PROVISIONAL, IMPUTED, BREAK_IN_SERIES
+```
+
+Design commitments, each of which prevents a specific class of silent error:
+
+**Units are explicit and always present.** The most common way a macro pipeline produces nonsense is by adding a value in millions to one in billions, or mixing current and constant currency. `unit` is required at construction and carries currency, scale, and basis (current/constant with base year). Dimensional analysis in the hypothesis engine reads this field.
+
+**Missing means absent.** There is no `Observation` with a null value. A gap in the data is the absence of a record. This forces every module to handle missingness deliberately rather than inheriting a silent `NaN` from a dataframe. Macro panels are extremely unbalanced — a variable available for 190 countries in 2015 may exist for 40 in 1975 — and pretending otherwise distorts every result.
+
+**`flags` preserve source qualifications.** Statistical agencies mark estimates, provisional figures, and breaks in series. Discarding those marks loses information that matters: a structural break flagged by the source is exactly what the time-series module should know about, and a hypothesis resting on imputed values deserves a caveat.
+
+**Frozen.** Observations are never mutated. A correction is a new observation with a new provenance record, and the old one is retained. This is what makes a dataset version reproducible after the fact.
+
+## 2. `Period`
+
+Macro data arrives annual, quarterly, and monthly. `Period` carries frequency explicitly and supports well-defined comparison and aggregation.
+
+Aggregation across frequencies is *never* automatic. Converting quarterly to annual requires knowing whether the indicator is a flow (sum), a stock (endpoint or average), or a rate (weighted average) — and getting it wrong is invisible in the output. The indicator registry (§4) records `aggregation_rule`, and conversion is an explicit, provenance-recorded transformation.
+
+## 3. `Provenance`
+
+Every observation traces back to a specific external request. This is the reproducibility principle made concrete.
+
+```python
+@dataclass(frozen=True)
+class Provenance:
+    source: SourceId              # "worldbank", "fred", "owid"
+    source_series: str            # Native identifier, e.g. "NY.GDP.MKTP.CD"
+    retrieved_at: datetime
+    source_release: str | None    # Vintage/release ID where the source gives one
+    request_fingerprint: str      # Hash of the exact request made
+    transformations: tuple[Transformation, ...]  # Ordered, applied by harmonizer
+    raw_cache_ref: str            # Pointer to the verbatim cached response
+```
+
+`transformations` is an ordered record of everything the harmonizer did — unit conversion, currency rebasing, entity remapping, frequency aggregation — each with its parameters. Given the raw cache and this list, any observation is reconstructible from scratch. That is the actual test of provenance, and the design target is that a reviewer can verify a number end to end without trusting the pipeline.
+
+**Revisions matter.** Macro data is revised, sometimes substantially. A result computed against 2019-vintage GDP may not reproduce against 2024-vintage data. `source_release` and `retrieved_at` make vintage explicit; where a source exposes true vintages (FRED ALFRED does), the connector records it, and analysis can pin a vintage rather than silently drifting.
+
+## 4. Indicator registry
+
+The registry is what makes the framework more than a spreadsheet aggregator. It holds the semantics that automated search needs in order to avoid nonsense.
+
+```python
+@dataclass(frozen=True)
+class Indicator:
+    id: IndicatorId               # Canonical, source-independent
+    label: str
+    layer: Layer                  # One of the ten domain layers
+    unit: UnitId
+    dimension: Dimension          # For dimensional analysis: [currency], [energy]/[time], ...
+    aggregation_rule: AggRule     # FLOW / STOCK_END / STOCK_AVG / RATE_WEIGHTED
+    stationarity_prior: Stationarity  # Typically-trending vs typically-stationary
+    identities: tuple[Identity, ...]  # Definitional relationships — see below
+    derived_from: tuple[IndicatorId, ...] | None
+    source_mappings: Mapping[SourceId, str]  # Canonical id -> native series ids
+```
+
+Two fields do the anti-spurious-discovery work described in `ARCHITECTURE.md` §6:
+
+**`dimension`** enables dimensional analysis. A candidate expression that adds a currency amount to a percentage is dimensionally incoherent and is rejected before its fit is ever considered. This encodes physical and accounting sense as a hard prior, which no amount of fit statistics can supply.
+
+**`identities`** records definitional relationships: GDP equals the sum of its expenditure components; real times deflator equals nominal; a per-capita measure is a ratio of two others. The hypothesis engine excludes candidates that are definitionally implied. Rediscovering an accounting identity with R²=0.999 looks like a triumph and is worth nothing, and without this field it is the single most likely first "discovery" the system would produce.
+
+`source_mappings` is the many-to-one bridge from native series identifiers to canonical indicators, and it is where conflicts get resolved: when World Bank and OWID both provide CO₂ emissions with differing methodology, both are retained as distinct observations of the same canonical indicator with differing provenance. Cross-source disagreement is a signal, not an error, and the validation gauntlet uses it directly (alternative-data-source testing).
+
+The registry is a versioned data file, not code — reviewable by an economist without reading Python. Adding an indicator must not require a code change.
+
+## 5. Entity resolution
+
+Countries are not stable. The USSR became fifteen states; Germany reunified; Sudan split; Yugoslavia dissolved in stages. A panel that silently treats "Germany" as one continuous series across 1990 is lying about its data.
+
+The entity registry holds ISO-3166 alpha-3 codes plus historical entities with validity intervals and successor/predecessor relationships. Aggregates (EU, OECD, "World", income groups) are marked as such and excluded from country-level analysis by default — a frequent and easily missed contamination, since World Bank data returns aggregates alongside countries in the same response.
+
+Where a discontinuity exists, the default is to break the series and flag it rather than to splice. Splicing is available as an explicit, provenance-recorded transformation.
+
+## 6. Panels
+
+Modules consume panels: entity × period × indicator, extracted from the graph. The panel type carries its own missingness map and the dataset version hash rather than hiding either.
+
+Balancing strategy is a parameter of extraction, never a default. Listwise deletion across 40 indicators can silently reduce a 190-country panel to 12 rich countries, and any result from that panel is about rich countries, not about economies. The extraction records how many entities and periods each strategy dropped, and that record travels into `Evidence.caveats`.
+
+## 7. Open questions
+
+- **Subnational entities.** The schema assumes country-level. Regional data (US states, EU NUTS regions) would enrich analysis considerably. The `EntityId` type is designed to accommodate a hierarchy; the resolution rules are unspecified.
+- **Firm-level nodes.** The brief mentions firms "where available". Ownership and supply-chain data is mostly proprietary; deferred until a licensable source is identified.
+- **Uncertainty on values.** Some sources publish confidence intervals. `Observation` has no uncertainty field. Adding one later is a breaking change, so it is worth deciding early — flagged for a decision before implementation begins.
