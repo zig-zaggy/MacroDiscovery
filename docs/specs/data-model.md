@@ -66,10 +66,11 @@ class Indicator:
     id: IndicatorId               # Canonical, source-independent
     label: str
     layer: Layer                  # One of the ten domain layers
-    unit: UnitId
-    dimension: Dimension          # For dimensional analysis: [currency], [energy]/[time], ...
-    aggregation_rule: AggRule     # FLOW / STOCK_END / STOCK_AVG / RATE_WEIGHTED
-    stationarity_prior: Stationarity  # Typically-trending vs typically-stationary
+    curation: CurationTier        # CURATED / UNCURATED — see §4.1
+    unit: UnitId | None           # Required when CURATED
+    dimension: Dimension | None   # For dimensional analysis: [currency], [energy]/[time], ...
+    aggregation_rule: AggRule | None  # FLOW / STOCK_END / STOCK_AVG / RATE_WEIGHTED
+    stationarity_prior: Stationarity | None
     identities: tuple[Identity, ...]  # Definitional relationships — see below
     derived_from: tuple[IndicatorId, ...] | None
     source_mappings: Mapping[SourceId, str]  # Canonical id -> native series ids
@@ -83,7 +84,19 @@ Two fields do the anti-spurious-discovery work described in `ARCHITECTURE.md` §
 
 `source_mappings` is the many-to-one bridge from native series identifiers to canonical indicators, and it is where conflicts get resolved: when World Bank and OWID both provide CO₂ emissions with differing methodology, both are retained as distinct observations of the same canonical indicator with differing provenance. Cross-source disagreement is a signal, not an error, and the validation gauntlet uses it directly (alternative-data-source testing).
 
-The registry is a versioned data file, not code — reviewable by an economist without reading Python. Adding an indicator must not require a code change.
+The registry is a versioned data file, not code — reviewable by an economist without reading Python. Adding an indicator must not require a code change, and that property is what makes the curation pipeline below sustainable.
+
+### 4.1 Curation tiers
+
+Phase 1 acquires a wide sweep across all ten layers — thousands of indicators. Hand-curating every one before any analysis could run would take longer than the rest of the project; ingesting them all without semantics would let the dimensional and identity filters fail silently, which is worse. The resolution is two tiers ([ADR-0006](../adr/0006-tiered-indicator-curation.md)):
+
+**`CURATED`** — full metadata: dimension, unit, aggregation rule, stationarity prior, identities, and cross-source mappings. A few hundred core indicators covering the concepts economic theory actually reaches for. **Eligible for automated search.**
+
+**`UNCURATED`** — ingested with source metadata only. Fully stored, queryable, and visible to researchers; usable in targeted analysis where a human has confirmed what the variable means. **Excluded from automated symbolic-regression search.**
+
+The exclusion is not conservatism, it is a correctness requirement. A variable with no `dimension` cannot be dimensionally checked; a variable with no `identities` record cannot be checked for definitional circularity. Admitting uncurated indicators to automated search would disable exactly the filters that keep the search honest, and it would do so invisibly — the search would still run and still produce confident-looking output.
+
+Promotion is incremental and demand-driven: when analysis reaches for an uncurated indicator, curating it is the unblocking step. Coverage statistics per layer are reported so the curated tier's gaps are visible rather than assumed.
 
 ## 5. Entity resolution
 
@@ -103,4 +116,5 @@ Balancing strategy is a parameter of extraction, never a default. Listwise delet
 
 - **Subnational entities.** The schema assumes country-level. Regional data (US states, EU NUTS regions) would enrich analysis considerably. The `EntityId` type is designed to accommodate a hierarchy; the resolution rules are unspecified.
 - **Firm-level nodes.** The brief mentions firms "where available". Ownership and supply-chain data is mostly proprietary; deferred until a licensable source is identified.
-- **Uncertainty on values.** Some sources publish confidence intervals. `Observation` has no uncertainty field. Adding one later is a breaking change, so it is worth deciding early — flagged for a decision before implementation begins.
+- **Uncertainty on values.** Some sources publish confidence intervals, and V-Dem's institutional indicators are expert-coded judgments with genuine uncertainty rather than measurements. `Observation` has no uncertainty field. Adding one later is a breaking change, so it needs a decision before implementation begins — and the wide Phase 1 sweep strengthens the case, since it brings in several sources where uncertainty is intrinsic rather than incidental.
+- **Curation coverage targets.** How much of each layer must reach `CURATED` before automated search over that layer is meaningful. A layer with three curated indicators will produce thin results and may mislead about what the data can support.

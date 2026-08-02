@@ -129,6 +129,8 @@ The system never promotes a candidate to a "finding" on its own. Its output is a
 
 AI orchestration is a tool for running this pipeline and drafting synthesis, not an authority on economics. Where an AI system contributes interpretation, the output is labeled as such and kept separate from computed results.
 
+That layer comes **last** ([ADR-0007](adr/0007-computation-before-language.md)). Every number, ranking, and validation result in the system is computed without a language model; the LLM makes output readable and questions easier to pose, and produces no finding. Removing it must leave a fully functional platform — that is the test of whether the ordering held.
+
 ## 8. Cross-cutting decisions
 
 Recorded as ADRs in `docs/adr/`:
@@ -138,3 +140,5 @@ Recorded as ADRs in `docs/adr/`:
 - [ADR-0003](adr/0003-symbolic-regression-backend.md) — Pluggable SR backends, PySR first
 - [ADR-0004](adr/0004-provenance-everywhere.md) — Provenance attached to every observation
 - [ADR-0005](adr/0005-licensing-and-openness.md) — Licensing and openness
+- [ADR-0006](adr/0006-tiered-indicator-curation.md) — Tiered indicator curation for a wide data sweep
+- [ADR-0007](adr/0007-computation-before-language.md) — Computation before language; LLM synthesis last

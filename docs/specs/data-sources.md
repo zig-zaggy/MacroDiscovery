@@ -2,80 +2,100 @@
 
 **Status:** design · **Depends on:** `data-model.md` · **Consumed by:** `harmonize`, `graph`
 
-First three sources: **World Bank WDI**, **FRED**, and **Our World in Data**. Together they cover most of the ten domain layers with free, redistributable, well-documented data.
+Phase 1 acquires **a wide sweep of macroeconomic data across all ten domain layers, from free and open sources.** This spec defines the connector contract, the source set, and how breadth is made safe.
+
+Breadth is the point. A discovery framework restricted to the variables someone already thought to include can only rediscover what that person expected. But breadth without curation is how a search over thousands of unit-less variables produces dimensional nonsense at scale — which is why §5 exists.
 
 ## 1. The connector contract
 
 ```python
 class DataSource(Protocol):
     id: SourceId
+    layers: frozenset[Layer]          # Which domain layers this source serves
     def catalog(self) -> Iterable[SeriesDescriptor]:
         """Available series with native metadata."""
     def fetch(self, series: str, entities, periods) -> RawResponse:
         """Verbatim source response. No cleaning, no conversion."""
 ```
 
-**Connectors do not clean data.** They fetch and cache verbatim. All transformation happens in the harmonizer, where it is recorded in provenance. A connector that quietly fixes a unit or drops a null makes that change invisible and unreproducible; keeping the raw response means any harmonization decision can be revisited without re-fetching, and a reviewer can check a number against exactly what the source returned.
+**Connectors do not clean data.** They fetch and cache verbatim. All transformation happens in the harmonizer, where it is recorded in provenance. A connector that quietly fixes a unit makes that change invisible and unreproducible; keeping the raw response means any harmonization decision can be revisited without re-fetching, and a reviewer can check a number against exactly what the source returned.
 
-Every response is cached to content-addressed storage, and `Provenance.raw_cache_ref` points at it. The cache is the reproducibility substrate: it makes runs offline-repeatable and survives the source changing or withdrawing a series.
+Every response is cached to content-addressed storage, with `Provenance.raw_cache_ref` pointing at it. The cache is the reproducibility substrate: it makes runs offline-repeatable and survives a source changing or withdrawing a series.
 
-Shared connector behavior — retry with backoff, rate limiting, pagination, cache-first fetching — lives in the base class. Each connector implements only its API's specifics.
+Shared behavior — retry with backoff, rate limiting, pagination, cache-first fetching, resumable bulk downloads — lives in the base class. Each connector implements only its API's specifics. With this many sources, that base class earns its keep quickly.
 
-## 2. World Bank WDI
+`catalog()` matters more than it looks: it enumerates what a source offers so ingestion can sweep broadly rather than requiring every series to be named in advance.
 
-**The primary source, and the default starting point.** No API key, generous rate limits, ~1,400 indicators covering nearly every domain layer, ~200 countries, back to 1960 for core series.
+## 2. Priority tiers
 
-Notes that materially affect the harmonizer:
+Sources are built in three tiers. The tiering is about *sequencing within Phase 1*, not about excluding anything.
 
-- Responses mix countries with aggregates (EU, OECD, income groups, "World") in one payload. Aggregates must be tagged and excluded from country-level analysis by default. This is the single easiest way to contaminate a cross-country panel, and it happens silently.
-- Coverage is deeply unbalanced — a 2015 indicator with 190 countries may have 40 in 1970. Any "complete panel" here is a small, rich, unrepresentative subset.
-- WDI aggregates data from national statistical offices with differing methodologies. Harmonized ≠ comparable, and cross-source testing exists partly for this reason.
-- Currency series come in current US$, constant US$, current LCU, and PPP variants. These are distinct canonical indicators, never interchangeable, and mixing them is a classic silent error.
+**Tier A — the spine.** WDI, Comtrade, IMF, Penn World Table, OWID, FRED. Together these cover the majority of all ten layers and provide the trade edges that make the graph a graph.
 
-## 3. FRED
+**Tier B — layer depth.** BIS, OECD, IHME, Ember, FAO, IEA, UNIDO, WIPO, V-Dem, ILO. Each fills a layer that Tier A covers only thinly.
 
-**Depth where WDI has breadth.** High-frequency US and international monetary series, ~800k series, free API key required.
+**Tier C — opportunistic.** Ad-hoc datasets filling demonstrated gaps: EPI, Barro-Lee education, UN Population Division, GEM, Comin-Hobijn technology diffusion.
 
-Its distinguishing feature is **ALFRED vintages** — the ability to retrieve data *as it was published on a given date*. This is the only one of the three sources with true vintage support, and it makes real out-of-sample testing possible: a relationship "validated" on 2010 data that has since been revised has not been validated at all. Where a hypothesis concerns US monetary variables, vintage-aware validation should be preferred, and `Provenance.source_release` carries the vintage.
+## 3. Sources by layer
 
-Mostly US-centric, and heavily monetary/financial. Frequency mixing (daily, monthly, quarterly) makes the `aggregation_rule` machinery load-bearing from day one.
+| Layer | Primary sources | Notes |
+| --- | --- | --- |
+| 1. Monetary | WDI, IMF (IFS), FRED, BIS | FRED for high-frequency and vintages; BIS for credit aggregates |
+| 2. Production | Penn World Table, WDI, OECD, ILO | PWT is the core: TFP, capital stock, labor share |
+| 3. Trade | **UN Comtrade**, WTO, OECD ICIO | Bilateral flows by commodity — the graph's main edge set |
+| 4. Composition | UNIDO, WDI, OECD (STAN), ILO | Sectoral value added and employment |
+| 5. Physical | IEA, Ember, FAO, USGS, BP/EI | Energy, agriculture, minerals, materials |
+| 6. Environment | OWID, Global Carbon Project, FAO, EPI | Emissions, PM2.5, land use, resource depletion |
+| 7. Health | IHME (GBD), WHO, WDI | HALE, mortality, morbidity |
+| 8. Innovation | WIPO, OECD (MSTI), IFR | R&D, patents, robotics; AI adoption is thin |
+| 9. Institutions | V-Dem, Worldwide Governance Indicators, Barro-Lee | Governance, education, regulation |
+| 10. Financial | BIS, IMF (CPIS, CDIS), World Bank | Cross-border claims and investment positions — financial edges |
 
-API key handling: environment variable, never committed, and the absence of a key degrades gracefully — FRED-dependent operations report as unavailable rather than crashing the run.
+### Sources warranting specific notes
 
-## 4. Our World in Data
+**World Bank WDI** — the breadth backbone. No API key, ~1,400 indicators, ~200 countries, back to 1960. Three traps: responses mix countries with aggregates (EU, OECD, income groups, "World") in one payload, and aggregates must be tagged and excluded from country-level analysis by default — the easiest way to silently contaminate a panel. Coverage is deeply unbalanced across time. And currency series come in current US$, constant US$, current LCU, and PPP variants that are distinct indicators, never interchangeable.
 
-**Best coverage of the physical, environment, and health layers** — energy, emissions, air quality, mortality, HALE — where WDI is thinner.
+**UN Comtrade** — bilateral trade by commodity, and the highest-value single addition because it populates the trade edges. It is also the largest and most awkward: rate-limited, paginated, enormous at HS 6-digit detail, and famously asymmetric (A's reported exports to B rarely match B's reported imports from A). Both directions are retained with the reporting side recorded; reconciliation is an explicit flagged transformation, never a silent average. Bulk download is preferred over the API where available.
 
-OWID publishes as CSV via GitHub rather than a REST API, which makes it easy to fetch and version-pin by commit. It is itself a *compiler* of other sources (Global Carbon Project, Ember, IHME), so provenance must record OWID's upstream source, not just OWID. Without that, an "independent" cross-source check might unknowingly compare a source with itself — which would silently defeat the alternative-source validation test.
+**FRED** — depth where WDI has breadth, and the only source with true **ALFRED vintages**: data as it was published on a given date. This makes genuine out-of-sample testing possible, since a relationship "validated" on 2010 data that has since been revised has not been validated at all. Free API key required; heavily US-centric and monetary. Its frequency mixing makes the `aggregation_rule` machinery load-bearing from day one.
 
-Its value for cross-source validation is high precisely because its upstream methodologies often differ from the World Bank's for the same concepts.
+**Penn World Table** — the production layer's core. TFP, capital stock, and labor share are not well covered elsewhere, and the whole table is a single versioned download. Version pinning matters: PWT revisions change historical values materially.
 
-## 5. Harmonization
+**Our World in Data** — best coverage of physical, environment, and health layers. Published as version-pinnable CSV via GitHub. It is a *compiler* of other sources (Global Carbon Project, Ember, IHME), so provenance must record OWID's upstream source, not just OWID — otherwise an "independent" cross-source check might unknowingly compare a source with itself, silently defeating the alternative-source validation test.
 
-The point where three sources become one coherent dataset. Every step here is recorded as a `Transformation` in provenance.
+**BIS and IMF CPIS/CDIS** — the financial layer's edges: cross-border banking claims and bilateral investment positions. Sparser and more lagged than trade data, and the only route to a financial network.
 
-**Entity resolution.** Sources use different country codes (WDI: ISO-3, FRED: embedded in series names, OWID: names plus ISO-3). All resolve to the canonical entity registry, including historical entities and aggregate tagging.
+**IHME GBD** — health layer depth beyond WDI's summaries. Large downloads, restrictive-ish terms; review before redistributing anything derived.
 
-**Unit normalization.** To canonical units with explicit currency, scale, and basis. Currency conversion is a recorded transformation with its rate source, never an implicit step.
+**V-Dem** — the institutions layer, with a caveat worth stating: many of its indicators are expert-coded judgments with uncertainty intervals, not measurements. They should be flagged as such, and they are the strongest argument for adding an uncertainty field to `Observation` (`data-model.md` §7).
+
+## 4. Harmonization
+
+Where many sources become one coherent knowledge base. Every step is recorded as a `Transformation` in provenance.
+
+**Entity resolution.** Sources use different country codes (WDI: ISO-3, FRED: embedded in series names, Comtrade: UN M49 numeric, OWID: names plus ISO-3). All resolve to the canonical entity registry, including historical entities and aggregate tagging.
+
+**Unit normalization.** To canonical units with explicit currency, scale, and basis. Currency conversion is a recorded transformation with its rate source, never implicit.
 
 **Frequency alignment.** Governed by the indicator's `aggregation_rule` — flows sum, stocks take endpoint or average, rates take weighted averages. Never automatic, never guessed.
 
-**Conflict retention.** When two sources give different values for the same canonical indicator, entity, and period, **both are kept** as separate observations with distinct provenance. Silent precedence would destroy the disagreement signal that alternative-source validation depends on. Selection between them is a query-time choice, and it is recorded.
+**Conflict retention.** When two sources give different values for the same canonical indicator, entity, and period, **both are kept** as separate observations with distinct provenance. Silent precedence would destroy the disagreement signal that alternative-source validation depends on. Selection between them is a recorded query-time choice.
 
-## 6. Later sources
+## 5. Making breadth safe: tiered curation
 
-Ordered by expected value against the ten layers, not committed:
+Ingesting thousands of indicators without semantic metadata would let dimensional analysis and identity filtering silently fail — the very filters that keep automated search honest. Full hand-curation of everything would take longer than the rest of the project.
 
-- **UN Comtrade** — bilateral trade flows. The most important addition, since it populates the trade edges that make the graph a graph rather than a decorated panel.
-- **IMF** (IFS, BOP, GFS) — fiscal and external accounts; cross-source check on WDI.
-- **Penn World Table** — TFP and capital stock, the production layer's core.
-- **BIS** — cross-border banking claims; financial network edges.
-- **OECD** — R&D, patents, robotics; the innovation layer.
-- **EORA / WIOD / OECD ICIO** — input-output tables for supply-chain edges and upstreamness.
-- **IHME GBD** — detailed health layer beyond OWID's summaries.
+The resolution ([ADR-0006](../adr/0006-tiered-indicator-curation.md)):
 
-## 7. Open questions
+**Curated tier** — a few hundred core indicators with complete metadata: dimension, unit, aggregation rule, stationarity prior, accounting identities, and cross-source mappings. Eligible for automated search.
 
-- **Licensing for redistribution.** Each source's terms differ on caching and redistributing derived data. Needs review before publishing any dataset artifacts; see [ADR-0005](../adr/0005-licensing-and-openness.md).
-- **Cache size.** Verbatim caching of large sources (Comtrade especially) will be substantial. Eviction policy versus permanent archival is undecided, and it interacts directly with reproducibility guarantees.
-- **Vintage handling for non-vintage sources.** WDI and OWID expose no true vintages; `retrieved_at` plus the raw cache is the best available approximation, and it is weaker than ALFRED's.
+**Uncurated tier** — everything else, ingested with source metadata only and marked `UNCURATED`. Fully queryable, visible to researchers, usable in targeted analysis where a human has confirmed the semantics. **Excluded from automated symbolic-regression search** until promoted, because a variable with no dimension cannot be dimensionally checked and a variable with no identity record cannot be checked for circularity.
+
+Promotion is incremental and demand-driven, prioritized by what analysis actually reaches for. The registry is a versioned data file, not code — an economist can curate an indicator without writing Python, which is what makes the promotion pipeline sustainable.
+
+## 6. Open questions
+
+- **Licensing for redistribution.** Terms differ per source on caching and redistributing derived data. Needs review before publishing any dataset artifact; see [ADR-0005](../adr/0005-licensing-and-openness.md).
+- **Cache size.** Verbatim caching across this many sources — Comtrade at commodity detail especially — will be large. Eviction versus permanent archival interacts directly with reproducibility guarantees, and needs a decision before bulk ingestion starts.
+- **Comtrade commodity granularity.** HS 6-digit is enormous; 2-digit may lose the supply-chain structure that makes trade edges interesting. Needs testing against real queries.
+- **Vintage handling for non-vintage sources.** Only FRED exposes true vintages. `retrieved_at` plus the raw cache is a weaker approximation for everything else.

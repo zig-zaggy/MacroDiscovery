@@ -14,6 +14,12 @@ MacroDiscovery generates **candidate relationships worthy of theoretical and emp
 
 The second is the first with a scope filter, a premise test, and a synthesis stage on top — not a rewrite. The output in both cases is ranked candidates for a researcher to judge, never an answer. See [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md).
 
+## Build order: computation first, language last
+
+Phase 1 is **all the data** — a wide sweep across all ten domain layers from free sources, including bilateral trade and financial flows so the graph has real edges from the start. Then the hypothesis engine and validation gauntlet, network analysis, the remaining modules, and orchestration.
+
+An LLM layer comes **last, and is optional** ([ADR-0007](docs/adr/0007-computation-before-language.md)). Every number, ranking, and validation result is computed without one. The language layer makes output readable and questions easier to pose; it produces no finding. Removing it must leave a fully functional platform — that is the test of whether the ordering held. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
 ## Research philosophy
 
 - Interpretability over black-box prediction.

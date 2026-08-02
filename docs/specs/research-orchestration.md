@@ -95,7 +95,9 @@ Three things happen at decomposition, and each guards a failure mode:
 
 **Framing selects the module set.** A WHY question needs causal discovery and mechanism evidence. A HOW_MUCH question needs estimation and uncertainty. A WHAT_IF question needs simulation. Running everything always is wasteful and produces noise that dilutes the report.
 
-Where an AI system performs this decomposition, its output is a *proposal the researcher can inspect and amend* — labeled as AI-generated, never silently authoritative. This is where the human-in-the-loop principle binds hardest: decomposition determines everything downstream, so an unreviewed decomposition is an unreviewed conclusion.
+**Decomposition is structured before it is natural-language.** Through Phase 5 a `ResearchQuestion` is constructed explicitly by the researcher — target indicator, scope, claimed change, framing — with no language model involved. Natural-language decomposition arrives in Phase 6 ([ADR-0007](../adr/0007-computation-before-language.md)) as a *proposal the researcher inspects and amends*, labeled as AI-generated and never silently authoritative.
+
+This is where the human-in-the-loop principle binds hardest, and it is the strongest argument for that ordering: decomposition determines everything downstream, so an unreviewed decomposition is an unreviewed conclusion. Building the structured path first means the natural-language layer has an explicit object to produce and be checked against, rather than being the only representation of what the question meant.
 
 ## 5. The execution plan
 
@@ -155,6 +157,8 @@ Three requirements distinguish this from a ranked list of regressions:
 
 **Gaps are stated.** "No data on intangible investment before 1995 for most countries, so that hypothesis could not be tested on the full period" is a first-class output. A hypothesis that ranks low because it could not be tested must never be confused with one that ranks low because it failed.
 
+**How hypotheses are generated (Phase 5).** By template from evidence patterns, and from literature retrieval — not written by a language model. A recurring evidence pattern (an SR functional form plus a causal edge plus a network mechanism over the same indicators) instantiates a hypothesis template; literature retrieval contributes known rival explanations so the set spans mechanisms the data alone would not suggest. The result is terse and structured rather than eloquent, and it is complete: every axis computed, every claim traceable. Prose rendering arrives in Phase 6 as a presentation layer over this, never as its source ([ADR-0007](../adr/0007-computation-before-language.md)).
+
 ## 7. Ranking
 
 Four axes, reported **separately and never collapsed into one score**:
@@ -173,7 +177,9 @@ No weighted total. Any weighting encodes a research priority that belongs to the
 
 The output is a document a researcher can act on and a reviewer can audit: the question and how it was decomposed; the premise test result up front; each hypothesis with its statement, refutation condition, supporting evidence per module, validation record, and four-axis ranking; conflicts between modules; gaps; and full provenance — dataset version, code version, module versions, seeds, and search sizes.
 
-Every claim in the report links back to the evidence and the observations behind it. Where an AI system contributed synthesis or interpretation, that text is labeled and kept visually distinct from computed results. A reader must always be able to tell which parts are measurements and which are language.
+Every claim in the report links back to the evidence and the observations behind it.
+
+Through Phase 5 the report is entirely computed — structured, terse, and complete. Phase 6 adds prose rendering over it, and three constraints hold then: every generated claim links to specific evidence, unlinked claims are mechanically detectable, and generated text is visually distinct from computed results. A reader must always be able to tell which parts are measurements and which are language. Building the computed report first is what makes that check possible — there is a complete record to check the prose against.
 
 ## 9. Why this shapes the earlier phases
 
@@ -189,7 +195,7 @@ None of these are needed for a single regression. All are needed for this.
 
 ## 10. Open questions
 
-- **Hypothesis generation mechanism.** Whether rival hypotheses are assembled by template from evidence patterns, proposed by an LLM over the evidence ledger, or drawn from literature and then tested. Probably all three, with clear labeling of which produced each. Unresolved and consequential.
-- **Guarding against plausible fabrication.** An LLM synthesizing evidence will produce fluent, confident text whether or not the evidence supports it. Every generated claim needs a traceable link to specific evidence, and claims without one must be mechanically detectable. This is the largest unsolved risk in the design.
+- **Hypothesis template design.** Which evidence patterns instantiate which hypothesis templates, and how to guarantee the generated set spans genuinely rival mechanisms rather than reparameterizations of one. The central unresolved question for Phase 5.
+- **Guarding against plausible fabrication (Phase 6).** An LLM synthesizing evidence will produce fluent, confident text whether or not the evidence supports it. Deferring this layer to last ([ADR-0007](../adr/0007-computation-before-language.md)) makes the guard tractable — generated prose can be checked against a complete computed record — but the detection mechanism for unlinked claims still needs designing before Phase 6 begins, not during it.
 - **Question scope limits.** Some questions are unanswerable with available data. The platform should decline rather than produce a weak answer, and the decline criteria are undefined.
 - **Interactive refinement.** The researcher will want to challenge a decomposition and re-run. Whether that is a new run or a mutation of an existing one affects how runs are stored and compared.
