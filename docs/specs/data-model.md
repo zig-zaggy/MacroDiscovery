@@ -123,7 +123,9 @@ Where a discontinuity exists, the default is to break the series and flag it rat
 
 Modules consume panels: entity × period × indicator, extracted from the graph. The panel type carries its own missingness map and the dataset version hash rather than hiding either.
 
-Balancing strategy is a parameter of extraction, never a default. Listwise deletion across 40 indicators can silently reduce a 190-country panel to 12 rich countries, and any result from that panel is about rich countries, not about economies. The extraction records how many entities and periods each strategy dropped, and that record travels into `Evidence.caveats`.
+Balancing strategy is a parameter of extraction, never a default. Listwise deletion across many indicators can silently reduce a 190-country panel to a handful of rich ones, and any result from that panel is about rich countries, not about economies. The extraction records how many entities and periods each strategy dropped, and that record travels into `Evidence.caveats`.
+
+This is not a hypothetical. Measured against the real ingested WDI data (1990–2023), requiring complete coverage on four ordinary monetary indicators — GDP, inflation, real interest rate, government debt — reduces **214 countries to 1** (Iceland). Government debt alone is 77% missing. A pipeline that silently listwise-deletes and then reports a cross-country finding is reporting a finding about Iceland.
 
 ## 7. Open questions
 
