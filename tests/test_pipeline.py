@@ -345,3 +345,68 @@ class TestOfflineMode:
         src = WorldBankSource(RawCache(tmp_path), offline=True)
         with pytest.raises(FetchError, match="offline"):
             list(src.series("NY.GDP.MKTP.CD"))
+
+
+class TestWriteDurability:
+    """A truncated Parquet file is not merely incomplete -- it is unreadable,
+    taking the whole series with it. These guard the two ways that happened."""
+
+    def test_write_is_atomic(self, tmp_path: Path) -> None:
+        """No temporary files may survive a successful write."""
+        from datetime import UTC, datetime
+
+        from macrodiscovery.types import (
+            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+        )
+
+        store = ObservationStore(tmp_path / "store")
+        prov = Provenance(
+            source=SourceId("test"), source_series="X",
+            retrieved_at=datetime(2026, 1, 1, tzinfo=UTC),
+            request_fingerprint="f", raw_cache_ref="test/f",
+        )
+        store.write([
+            Observation(
+                entity=EntityId("USA"), indicator=IndicatorId("X"),
+                period=Period.annual(2020), value=1.0,
+                unit=Unit("currency", "USD"), provenance=prov,
+            )
+        ])
+        leftovers = list((tmp_path / "store").rglob("*.tmp*"))
+        assert not leftovers, f"temporary files left behind: {leftovers}"
+
+    def test_corrupt_file_warns_and_does_not_hide_the_rest(
+        self, tmp_path: Path
+    ) -> None:
+        """One damaged indicator must not take down every query -- but the
+        skip must be loud, or an incomplete panel looks complete."""
+        import warnings
+        from datetime import UTC, datetime
+
+        from macrodiscovery.types import (
+            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+        )
+
+        store = ObservationStore(tmp_path / "store")
+        prov = Provenance(
+            source=SourceId("test"), source_series="X",
+            retrieved_at=datetime(2026, 1, 1, tzinfo=UTC),
+            request_fingerprint="f", raw_cache_ref="test/f",
+        )
+        for ind in ("GOOD", "BAD"):
+            store.write([
+                Observation(
+                    entity=EntityId("USA"), indicator=IndicatorId(ind),
+                    period=Period.annual(2020), value=1.0,
+                    unit=Unit("currency", "USD"), provenance=prov,
+                )
+            ])
+        # Truncate one file the way an interrupted write would.
+        (tmp_path / "store" / "indicator=BAD" / "data.parquet").write_bytes(b"PAR1garbage")
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            df = store.read()
+        assert len(df) == 1
+        assert df["indicator"].iloc[0] == "GOOD"
+        assert any("unreadable" in str(w.message) for w in caught)

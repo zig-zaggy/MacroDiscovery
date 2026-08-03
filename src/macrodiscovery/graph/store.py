@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import warnings
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -206,7 +208,18 @@ class ObservationStore:
                             "prov_source"],
                     keep="last",
                 )
-            df.to_parquet(path, index=False)
+            # Write to a temporary file and replace atomically. A direct write
+            # leaves a half-written Parquet on disk if the process dies or if
+            # two runs touch the same indicator, and a truncated Parquet is not
+            # merely incomplete -- it is unreadable, taking the whole series
+            # with it. os.replace is atomic on both POSIX and Windows.
+            tmp = path.with_suffix(f".tmp{os.getpid()}")
+            try:
+                df.to_parquet(tmp, index=False)
+                os.replace(tmp, path)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
             counts[indicator] = len(items)
         return counts
 
@@ -232,10 +245,28 @@ class ObservationStore:
         """
         wanted = list(indicators) if indicators else self.indicators()
         frames = []
+        damaged: list[str] = []
         for ind in wanted:
             path = self._path(ind)
-            if path.exists():
+            if not path.exists():
+                continue
+            try:
                 frames.append(pd.read_parquet(path))
+            except Exception:  # noqa: BLE001 - a corrupt file must not hide the rest
+                # One unreadable file should not take down every query. Warn
+                # loudly rather than failing silently: the data is missing
+                # either way, and a silent skip would make an incomplete panel
+                # look complete.
+                damaged.append(ind)
+        if damaged:
+            warnings.warn(
+                f"{len(damaged)} unreadable parquet file(s) skipped: "
+                f"{', '.join(damaged[:5])}"
+                f"{' ...' if len(damaged) > 5 else ''}. "
+                f"Re-ingest these indicators to repair.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if not frames:
             return pd.DataFrame(columns=COLUMNS)
         df = pd.concat(frames, ignore_index=True)
