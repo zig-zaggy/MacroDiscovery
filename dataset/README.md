@@ -2,8 +2,8 @@
 
 Harmonized country-year macroeconomic observations with explicit units, curation status, and complete source provenance.
 
-**Dataset version:** `42a6a24b53eb720d`
-**Generated:** 2026-08-03T01:43:59.489907+00:00
+**Dataset version:** `3bcef7962454c8bd`
+**Generated:** 2026-08-03T19:30:49.746401+00:00
 
 ## Contents
 
@@ -17,7 +17,7 @@ Harmonized country-year macroeconomic observations with explicit units, curation
 
 ## Scale
 
-64,787 observations · 11 indicators · 215 entities · 1990–2023
+4,846,911 observations · 1009 indicators · 219 entities · 1750–2025
 
 ## Why the metadata matters
 
@@ -37,6 +37,10 @@ Each indicator carries a `unit_dimension` and an `aggregation_rule`. These are n
 
 ## Attribution
 
+- Ember, Yearly Electricity Data (CC BY 4.0) ([CC BY 4.0](https://ember-energy.org/creative-commons/))
+- Our World in Data, CO2 and Greenhouse Gas Emissions dataset (CC BY 4.0); compiled from the Global Carbon Project ([CC BY 4.0](https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data))
+- Our World in Data, Energy dataset (CC BY 4.0); compiled from Ember and the Energy Institute Statistical Review ([CC BY 4.0](https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data))
+- Penn World Table 10.01, Feenstra, Inklaar & Timmer (2015), CC BY 4.0 ([CC BY 4.0](https://www.rug.nl/ggdc/productivity/pwt/))
 - World Bank World Development Indicators, CC BY 4.0 ([CC BY 4.0](https://datacatalog.worldbank.org/public-licenses))
 
 This dataset is derived from the sources above. Please cite them, not only this repackaging.

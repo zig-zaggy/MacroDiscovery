@@ -4,9 +4,15 @@ Produces compact, documented artefacts that can live in the repository: a tidy
 observation table, a wide country-year panel, the indicator and entity
 registries, and a datapackage manifest recording provenance and licensing.
 
-Every export passes the licence gate in `sources.licenses` first. The gate
-raises rather than filtering, because an export that silently dropped a
-restricted source would produce an incomplete dataset that looks complete.
+Every export passes the licence gate in `sources.licenses` first.
+
+By default (`exclude_restricted=True`) non-redistributable sources are dropped
+and named in the manifest, so a consumer can see the dataset is a licensed
+subset rather than everything we hold. With `exclude_restricted=False` the gate
+raises instead -- useful when the caller believes everything should be
+publishable and wants to be told otherwise. What never happens is a silent
+drop: an export that quietly removed a source would produce an incomplete
+dataset that looks complete.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ class ExportReport:
     entities: int
     dataset_version: str
     files: list[str]
+    excluded_sources: list[str]
 
     def summary(self) -> str:
         return (
@@ -50,6 +57,7 @@ def export_dataset(
     *,
     curated_only: bool = True,
     compress: bool = True,
+    exclude_restricted: bool = True,
 ) -> ExportReport:
     """Write a redistributable dataset.
 
@@ -65,7 +73,28 @@ def export_dataset(
         raise ValueError("nothing to export -- the store is empty")
 
     used_sources: set[SourceId] = {SourceId(s) for s in df["prov_source"].unique()}
-    licenses = check_publishable(used_sources)  # Raises if any is restricted.
+
+    if exclude_restricted:
+        # Drop non-redistributable sources deliberately and loudly. This is not
+        # the silent filtering ADR-0008 rejects: the caller asked for it, and
+        # the exclusion is recorded in the manifest so a consumer can see that
+        # the dataset is a licensed subset rather than everything we hold.
+        from ..sources.licenses import license_for
+
+        blocked = {s for s in used_sources if not license_for(s).publishable}
+        if blocked:
+            df = df[~df["prov_source"].isin({str(s) for s in blocked})]
+            used_sources -= blocked
+            if df.empty:
+                # Nothing publishable remains. Report it as the licensing
+                # problem it is, so the message names the offending sources
+                # and where to record a review.
+                check_publishable(blocked)
+        excluded_sources = sorted(str(s) for s in blocked)
+    else:
+        excluded_sources = []
+
+    licenses = check_publishable(used_sources)  # Raises if any is still restricted.
 
     if curated_only:
         searchable = {str(i.id) for i in indicators.searchable()}
@@ -145,6 +174,14 @@ def export_dataset(
         "dataset_version": version,
         "generated_at": datetime.now(UTC).isoformat(),
         "curated_only": curated_only,
+        "excluded_sources": [
+            {
+                "id": sid,
+                "reason": "not redistributable under its licence; see "
+                "docs/adr/0008-publishing-data-products.md",
+            }
+            for sid in excluded_sources
+        ],
         "counts": {
             "observations": int(len(df)),
             "indicators": int(df["indicator"].nunique()),
@@ -196,6 +233,7 @@ def export_dataset(
         entities=int(df["entity"].nunique()),
         dataset_version=version,
         files=files,
+        excluded_sources=excluded_sources,
     )
 
 

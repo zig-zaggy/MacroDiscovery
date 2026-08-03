@@ -107,3 +107,61 @@ class TestExportGate:
             export_dataset(
                 store, IndicatorRegistry.seeded(), EntityRegistry(), tmp_path / "out"
             )
+
+
+class TestRestrictedExclusion:
+    """Excluding a restricted source is allowed; hiding that you did is not."""
+
+    def _store_with_mixed_sources(self, tmp_path):  # type: ignore[no-untyped-def]
+        from datetime import UTC, datetime
+
+        from macrodiscovery.graph.store import ObservationStore
+        from macrodiscovery.types import (
+            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+        )
+
+        store = ObservationStore(tmp_path / "store")
+        for source, ind in (("worldbank", "NY.GDP.MKTP.CD"), ("fred", "FRED.GDP")):
+            store.write([
+                Observation(
+                    entity=EntityId("USA"), indicator=IndicatorId(ind),
+                    period=Period.annual(2020), value=1.0,
+                    unit=Unit("currency", "USD", 1.0, "current"),
+                    provenance=Provenance(
+                        source=SourceId(source), source_series=ind,
+                        retrieved_at=datetime(2026, 1, 1, tzinfo=UTC),
+                        request_fingerprint="f", raw_cache_ref=f"{source}/f",
+                    ),
+                )
+            ])
+        return store
+
+    def test_restricted_source_is_dropped_and_named(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        import json
+
+        from macrodiscovery.graph.export import export_dataset
+        from macrodiscovery.registry.entities import EntityRegistry
+        from macrodiscovery.registry.indicators import IndicatorRegistry
+
+        store = self._store_with_mixed_sources(tmp_path)
+        report = export_dataset(
+            store, IndicatorRegistry.seeded(), EntityRegistry(), tmp_path / "out",
+        )
+        assert "fred" in report.excluded_sources
+        # The exclusion must be visible to a consumer of the files, not just
+        # to whoever ran the export.
+        manifest = json.loads((tmp_path / "out" / "datapackage.json").read_text())
+        assert [x["id"] for x in manifest["excluded_sources"]] == ["fred"]
+        assert {s["id"] for s in manifest["sources"]} == {"worldbank"}
+
+    def test_opting_out_of_exclusion_raises_instead(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        from macrodiscovery.graph.export import export_dataset
+        from macrodiscovery.registry.entities import EntityRegistry
+        from macrodiscovery.registry.indicators import IndicatorRegistry
+
+        store = self._store_with_mixed_sources(tmp_path)
+        with pytest.raises(RedistributionBlocked, match="fred"):
+            export_dataset(
+                store, IndicatorRegistry.seeded(), EntityRegistry(), tmp_path / "out",
+                exclude_restricted=False,
+            )

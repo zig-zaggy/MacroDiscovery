@@ -2,17 +2,51 @@
   "name": "macrodiscovery-wdi",
   "title": "MacroDiscovery harmonized macroeconomic dataset",
   "description": "Harmonized country-year macroeconomic observations with explicit units, curation status, and source provenance. Curated indicators carry verified dimension and aggregation metadata.",
-  "dataset_version": "42a6a24b53eb720d",
-  "generated_at": "2026-08-03T01:43:59.489907+00:00",
+  "dataset_version": "3bcef7962454c8bd",
+  "generated_at": "2026-08-03T19:30:49.746401+00:00",
   "curated_only": true,
+  "excluded_sources": [
+    {
+      "id": "fred",
+      "reason": "not redistributable under its licence; see docs/adr/0008-publishing-data-products.md"
+    }
+  ],
   "counts": {
-    "observations": 64787,
-    "indicators": 11,
-    "entities": 215,
-    "year_min": 1990,
-    "year_max": 2023
+    "observations": 4846911,
+    "indicators": 1009,
+    "entities": 219,
+    "year_min": 1750,
+    "year_max": 2025
   },
   "sources": [
+    {
+      "id": "ember",
+      "license": "CC BY 4.0",
+      "license_url": "https://ember-energy.org/creative-commons/",
+      "attribution": "Ember, Yearly Electricity Data (CC BY 4.0)",
+      "redistribution": "permitted"
+    },
+    {
+      "id": "owid_co2",
+      "license": "CC BY 4.0",
+      "license_url": "https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data",
+      "attribution": "Our World in Data, CO2 and Greenhouse Gas Emissions dataset (CC BY 4.0); compiled from the Global Carbon Project",
+      "redistribution": "permitted"
+    },
+    {
+      "id": "owid_energy",
+      "license": "CC BY 4.0",
+      "license_url": "https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data",
+      "attribution": "Our World in Data, Energy dataset (CC BY 4.0); compiled from Ember and the Energy Institute Statistical Review",
+      "redistribution": "permitted"
+    },
+    {
+      "id": "pwt",
+      "license": "CC BY 4.0",
+      "license_url": "https://www.rug.nl/ggdc/productivity/pwt/",
+      "attribution": "Penn World Table 10.01, Feenstra, Inklaar & Timmer (2015), CC BY 4.0",
+      "redistribution": "permitted"
+    },
     {
       "id": "worldbank",
       "license": "CC BY 4.0",
