@@ -224,10 +224,24 @@ class WorldBankSource(DataSource):
             raise ValueError(f"{indicator}: empty header row")
 
         year_cols = [(i, c) for i, c in enumerate(header) if c.strip().isdigit()]
+
+        # Some archived CSVs ship more than one row per country -- the same
+        # entity appearing twice with differently scaled values (Andorra's
+        # rural-access figure appears as both 100 and 1580). Storing both
+        # would put two contradictory values in the panel for one cell, and
+        # nothing downstream could tell which was meant. Keep the first and
+        # count the rest, so the conflict is reported rather than absorbed.
+        seen_entities: set[str] = set()
+        self.duplicate_rows: int = 0
+
         for row in reader:
             if len(row) < 4:
                 continue
             iso3 = row[1].strip()
+            if iso3 in seen_entities:
+                self.duplicate_rows += 1
+                continue
+            seen_entities.add(iso3)
             for idx, year in year_cols:
                 if idx >= len(row):
                     continue

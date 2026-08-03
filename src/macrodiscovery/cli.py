@@ -251,6 +251,43 @@ def cmd_curate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_eda(args: argparse.Namespace) -> int:
+    """Profile the store for data-quality problems."""
+    from .eda import load, profile
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    reg_path = reg_dir / "indicators.json"
+    registry = IndicatorRegistry.load(reg_path) if reg_path.exists() else None
+
+    print("Loading store ...", flush=True)
+    df = load(store)
+    p = profile(store, registry, df=df)
+
+    print(f"\n{p.summary()}\n")
+    print("By source:")
+    for src, n in p.by_source.items():
+        print(f"  {src:<14} {n:>10,}")
+    print("\nBy frequency:")
+    for f, n in p.by_frequency.items():
+        print(f"  {f:<14} {n:>10,}")
+
+    print(f"\n{len(p.findings)} findings "
+          f"(high {len(p.by_severity('high'))}, "
+          f"medium {len(p.by_severity('medium'))}, "
+          f"low {len(p.by_severity('low'))})")
+    for severity in ("high", "medium", "low"):
+        items = p.by_severity(severity)
+        if not items or (args.severity and severity != args.severity):
+            continue
+        print(f"\n=== {severity.upper()} ===")
+        for f in items[: args.limit]:
+            print(f"  {f}")
+        if len(items) > args.limit:
+            print(f"  ... and {len(items) - args.limit} more")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     root = Path(args.data)
     cache, store, reg_dir = _paths(root)
@@ -366,6 +403,12 @@ def main(argv: list[str] | None = None) -> int:
     cur.add_argument("--show-review-queue", type=int, metavar="N", default=0,
                      help="list N near-miss indicators worth curating by hand")
     cur.set_defaults(func=cmd_curate)
+
+    eda = sub.add_parser("eda", help="profile the store for data-quality problems")
+    eda.add_argument("--severity", choices=["high", "medium", "low"],
+                     help="show only findings at this severity")
+    eda.add_argument("--limit", type=int, default=25, help="findings shown per severity")
+    eda.set_defaults(func=cmd_eda)
 
     st = sub.add_parser("status", help="what is stored")
     st.set_defaults(func=cmd_status)
