@@ -1,0 +1,47 @@
+MIT License
+
+Copyright (c) 2026 Stuart Greenlee
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+NOTE ON DATA
+
+This licence covers the SOFTWARE in this repository only.
+
+Data products under `dataset/` are derived from third-party sources and are
+governed by those sources' licences, not by this one. They are published under
+CC BY 4.0, which requires attribution to the originating source -- not merely
+to this project. Each source and its attribution string is recorded in
+`dataset/datapackage.json` and `dataset/README.md`.
+
+Sources currently included in published data products:
+
+  - World Bank, World Development Indicators (CC BY 4.0)
+  - Our World in Data, Energy dataset (CC BY 4.0)
+  - Our World in Data, CO2 and Greenhouse Gas Emissions dataset (CC BY 4.0)
+  - Ember, Yearly Electricity Data (CC BY 4.0)
+  - Penn World Table 10.01, Feenstra, Inklaar & Timmer (2015) (CC BY 4.0)
+
+Some sources the software can retrieve are NOT redistributable and are
+therefore excluded from `dataset/` -- FRED, UN Comtrade, and IHME among them.
+`macrodiscovery.sources.licenses` records the review status of every source and
+refuses to export data from any source not reviewed as permitted. See
+`docs/adr/0008-publishing-data-products.md`.

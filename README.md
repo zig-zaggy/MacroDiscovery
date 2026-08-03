@@ -75,6 +75,10 @@ Two failure modes would make this project worthless, and the design guards again
 
 **Producing unfalsifiable claims.** A hypothesis that cannot fail a test is not a scientific output. Every hypothesis records, at the moment it is proposed, what evidence would refute it.
 
-## License
+## Licence
 
-TBD — intended to be open. See [ADR-0005](docs/adr/0005-licensing-and-openness.md).
+**Code: [MIT](LICENSE).** Use it, modify it, sell it, embed it in closed-source work — just keep the copyright notice.
+
+**Data: CC BY 4.0, and not ours to relicense.** Everything under [`dataset/`](dataset/) is derived from third-party sources, so attribution is owed to *them*, not to this project. Each source and its required attribution is recorded in `dataset/datapackage.json`.
+
+The two are separate on purpose. A licence gate in `macrodiscovery.sources.licenses` records the review status of every source and refuses to export anything not reviewed as redistributable — so FRED, UN Comtrade, and IHME can be fetched and analysed locally but never reach `dataset/`. See [ADR-0008](docs/adr/0008-publishing-data-products.md).
