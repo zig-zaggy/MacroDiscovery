@@ -14,7 +14,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -39,7 +39,7 @@ COLUMNS = [
     "unit_dimension", "unit_currency", "unit_scale", "unit_basis",
     "flags", "uncertainty_lower", "uncertainty_upper", "uncertainty_kind",
     "prov_source", "prov_series", "prov_retrieved_at", "prov_fingerprint",
-    "prov_cache_ref", "prov_release", "prov_transformations",
+    "prov_cache_ref", "prov_release", "prov_transformations", "released_at",
 ]
 
 
@@ -70,6 +70,7 @@ def _to_row(o: Observation) -> dict[str, object]:
             [{"kind": t.kind, "detail": t.detail, "at": t.applied_at.isoformat()}
              for t in p.transformations]
         ),
+        "released_at": o.released_at.isoformat() if o.released_at else None,
     }
 
 
@@ -120,6 +121,11 @@ def _from_row(r: pd.Series) -> Observation:
         ),
         flags=flags,
         uncertainty=unc,
+        released_at=(
+            date.fromisoformat(str(_opt("released_at")))
+            if _opt("released_at") is not None
+            else None
+        ),
     )
 
 
@@ -211,7 +217,12 @@ class ObservationStore:
         entities: Sequence[str] | None = None,
         start: int | None = None,
         end: int | None = None,
+        as_of: date | None = None,
     ) -> pd.DataFrame:
+        """Read observations, optionally restricted to what was knowable at a date.
+
+        `as_of` is the guard against lookahead bias. See `as_of_panel`.
+        """
         wanted = list(indicators) if indicators else self.indicators()
         frames = []
         for ind in wanted:
@@ -221,12 +232,26 @@ class ObservationStore:
         if not frames:
             return pd.DataFrame(columns=COLUMNS)
         df = pd.concat(frames, ignore_index=True)
+        # Files written before a column existed simply lack it. Backfilling as
+        # null keeps older stores readable, and null is the correct value: we
+        # genuinely do not know when those observations were released, and
+        # `as_of` treats unknown as not-knowable.
+        for col in COLUMNS:
+            if col not in df.columns:
+                df[col] = None
         if entities:
             df = df[df["entity"].isin(list(entities))]
         if start is not None:
             df = df[df["year"] >= start]
         if end is not None:
             df = df[df["year"] <= end]
+        if as_of is not None:
+            # Rows with no known release date are excluded, not assumed
+            # available. Failing closed is the point: assuming availability is
+            # exactly the optimistic error that produces flattering backtests.
+            released = pd.to_datetime(df["released_at"], errors="coerce")
+            cutoff = pd.Timestamp(as_of)
+            df = df[released.notna() & (released <= cutoff)]
         return df
 
     def observations(self, **kw: object) -> list[Observation]:
@@ -245,6 +270,60 @@ class ObservationStore:
         """Extract an entity x year x indicator panel."""
         df = self.read(indicators, entities=entities, start=start, end=end)
         dropped: dict[str, int] = {}
+        if df.empty:
+            return Panel(
+                frame=pd.DataFrame(),
+                dataset_version=self.dataset_version(),
+                indicators=tuple(IndicatorId(i) for i in indicators),
+                entities=(),
+                dropped=dropped,
+            )
+        wide = df.pivot_table(
+            index=["entity", "year"], columns="indicator", values="value", aggfunc="first"
+        )
+        for ind in indicators:
+            if ind not in wide.columns:
+                wide[ind] = pd.NA
+                dropped[f"absent_{ind}"] = 1
+        wide = wide[list(indicators)]
+        return Panel(
+            frame=wide,
+            dataset_version=self.dataset_version(),
+            indicators=tuple(IndicatorId(i) for i in indicators),
+            entities=tuple(
+                EntityId(e) for e in sorted(set(wide.index.get_level_values("entity")))
+            ),
+            dropped=dropped,
+        )
+
+    def as_of_panel(
+        self,
+        indicators: Sequence[str],
+        as_of: date,
+        *,
+        entities: Sequence[str] | None = None,
+        start: int | None = None,
+        end: int | None = None,
+    ) -> Panel:
+        """A panel containing only what had been published by `as_of`.
+
+        This is what makes a predictive model honest. Macro series are revised,
+        often substantially, so a panel built from current data encodes
+        information that did not exist at the time being modelled. A backtest
+        on such a panel scores well and means nothing, and the failure is
+        invisible -- nothing errors, the numbers simply contain the future.
+
+        Note this returns the *currently stored* value of each observation
+        released by `as_of`, not the value as first published. True vintage
+        reconstruction needs per-release history (FRED/ALFRED provides it);
+        this is the honest approximation available from sources that publish
+        only a release date.
+        """
+        df = self.read(indicators, entities=entities, start=start, end=end, as_of=as_of)
+        dropped: dict[str, int] = {"excluded_unreleased_at_as_of": 0}
+        full = self.read(indicators, entities=entities, start=start, end=end)
+        dropped["excluded_unreleased_at_as_of"] = len(full) - len(df)
+
         if df.empty:
             return Panel(
                 frame=pd.DataFrame(),

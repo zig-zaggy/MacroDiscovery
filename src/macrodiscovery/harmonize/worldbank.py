@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from ..registry.entities import EntityRegistry
 from ..registry.indicators import IndicatorRegistry
@@ -159,6 +159,18 @@ class WorldBankHarmonizer:
             ),
         )
 
+        # WDI publishes one database-wide `lastupdated` date rather than a
+        # per-observation release date. It is a coarse upper bound -- the value
+        # was knowable by then, possibly earlier -- which makes it conservative
+        # for backtesting and therefore safe to use. FRED/ALFRED will give true
+        # per-observation vintages when that connector lands.
+        released_at: date | None = None
+        if rec.last_updated:
+            try:
+                released_at = date.fromisoformat(rec.last_updated)
+            except ValueError:
+                released_at = None
+
         return Observation(
             entity=entity_id,
             indicator=indicator_id,
@@ -167,6 +179,7 @@ class WorldBankHarmonizer:
             unit=unit,
             provenance=prov,
             flags=frozenset(flags),
+            released_at=released_at,
         )
 
     def _unit_for(self, indicator_id: IndicatorId) -> Unit:

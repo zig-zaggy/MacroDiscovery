@@ -70,7 +70,17 @@ Hypothesis generation at this stage is **template- and evidence-driven**: rival 
 
 **Done when:** a question runs end to end and produces a ranked competing-hypothesis set with a premise test, preserved conflicts, and stated gaps.
 
-## Phase 6 — Language synthesis (the cherry on top)
+## Phase 6 — Market data and predictive modelling
+
+Daily OHLCVT (`market-data.md`): instruments, indexes, and commodities as entities; daily bars as observations; frequency alignment against the macro layers. Free sources first — Stooq, plus FRED's daily financial series.
+
+This is where `as_of_panel` earns its keep. Every predictive model is built against what was knowable at the time, never against current data, and the machinery for that was built in Phase 1 precisely so it could not be skipped here.
+
+The realistic first world-model prototype (`world-model.md` §6): US monetary policy, Treasury financing, rates, equities, volatility, and macro indicators — nearly all of it from FRED. One connector, one licensing review, real daily-to-quarterly frequency mixing, and a system dense enough that propagation is visible.
+
+**Usable output:** honest backtests. A forecasting model evaluated on point-in-time data, with lookahead bias excluded by construction rather than by discipline.
+
+## Phase 7 — Language synthesis (the cherry on top)
 
 An LLM layer over a system that already works: natural-language question decomposition, prose rendering of evidence, narrative synthesis of competing hypotheses, and readable research reports.
 
@@ -87,6 +97,12 @@ An LLM layer over a system that already works: natural-language question decompo
 **Curation as ongoing work.** Promoting indicators from `UNCURATED` to curated continues across every phase, prioritized by what analysis actually reaches for.
 
 **Documentation.** Specs updated when the implementation diverges. A spec that lies about the code is worse than no spec.
+
+## Beyond: the world model
+
+`world-model.md` describes the long-horizon target — a continuously updated representation of the global economy, learning `S_{t+1} = F(S_t, A_t, Z_t)`. It is the destination, not a phase, and the gap between here and there is data acquisition and linking measured in years rather than modelling ideas.
+
+Two of its requirements were built early because they are cheap now and ruinous to retrofit: `released_at` on every observation, and daily/weekly frequencies. Three are deliberately deferred until there is something to attach them to: the event store, the document and language layer, and the estimated latent-state layer.
 
 ## Explicitly deferred
 

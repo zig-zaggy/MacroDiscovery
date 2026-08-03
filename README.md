@@ -32,7 +32,16 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 ## Status
 
-**Design phase.** This repository currently contains specifications, not an implementation. The documents below define the contracts that the first implementation pass will satisfy.
+**Phase 1 — data acquisition.** Working: World Bank connector, harmonizer with full provenance, entity and indicator registries, Parquet store with point-in-time queries, and licence-gated data export. 1,281 curated indicators across all ten domain layers; 90 tests.
+
+Published data lives in [`dataset/`](dataset/). Later phases — the hypothesis engine, validation gauntlet, and analytical modules — are specified but not yet built.
+
+```
+pip install -e .
+macrodiscovery ingest --layer MONETARY   # fetch and harmonize
+macrodiscovery curate                    # build the indicator registry
+macrodiscovery export                    # write redistributable products
+```
 
 | Document | Purpose |
 | --- | --- |
@@ -44,6 +53,8 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 | [`docs/specs/validation.md`](docs/specs/validation.md) | The falsification gauntlet every hypothesis must survive |
 | [`docs/specs/data-sources.md`](docs/specs/data-sources.md) | World Bank WDI, FRED, and OWID connectors |
 | [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md) | Exploratory sweeps, and the question-driven "AI scientist" target |
+| [`docs/specs/market-data.md`](docs/specs/market-data.md) | Daily OHLCVT: instruments as entities, frequency alignment |
+| [`docs/specs/world-model.md`](docs/specs/world-model.md) | The long-horizon target: a temporal representation of the global economy |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased plan from thin slice to full framework |
 | [`docs/adr/`](docs/adr/) | Architecture decision records — what was chosen and why |
 

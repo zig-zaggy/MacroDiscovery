@@ -38,6 +38,8 @@ class Frequency(Enum):
     ANNUAL = "A"
     QUARTERLY = "Q"
     MONTHLY = "M"
+    WEEKLY = "W"
+    DAILY = "D"
 
 
 class Flag(Enum):
@@ -112,7 +114,14 @@ class Period:
 
     year: int
     frequency: Frequency = Frequency.ANNUAL
-    subperiod: int | None = None  # Quarter 1-4 or month 1-12
+    subperiod: int | None = None  # Quarter 1-4, month 1-12, week 1-53, day 1-366
+
+    _LIMITS = {
+        Frequency.QUARTERLY: 4,
+        Frequency.MONTHLY: 12,
+        Frequency.WEEKLY: 53,
+        Frequency.DAILY: 366,
+    }
 
     def __post_init__(self) -> None:
         if self.frequency is Frequency.ANNUAL:
@@ -121,7 +130,7 @@ class Period:
         else:
             if self.subperiod is None:
                 raise ValueError(f"{self.frequency.name} periods require a subperiod")
-            limit = 4 if self.frequency is Frequency.QUARTERLY else 12
+            limit = Period._LIMITS[self.frequency]
             if not 1 <= self.subperiod <= limit:
                 raise ValueError(
                     f"subperiod {self.subperiod} out of range for {self.frequency.name}"
@@ -130,11 +139,45 @@ class Period:
     def __str__(self) -> str:
         if self.frequency is Frequency.ANNUAL:
             return str(self.year)
+        if self.frequency is Frequency.DAILY:
+            return self.to_date().isoformat()
         return f"{self.year}{self.frequency.value}{self.subperiod}"
+
+    def to_date(self) -> date:
+        """The period's start date, for ordering and vintage comparison."""
+        from datetime import timedelta
+
+        if self.frequency is Frequency.ANNUAL:
+            return date(self.year, 1, 1)
+        sub = self.subperiod or 1
+        if self.frequency is Frequency.QUARTERLY:
+            return date(self.year, 3 * (sub - 1) + 1, 1)
+        if self.frequency is Frequency.MONTHLY:
+            return date(self.year, sub, 1)
+        if self.frequency is Frequency.WEEKLY:
+            return date(self.year, 1, 1) + timedelta(weeks=sub - 1)
+        return date(self.year, 1, 1) + timedelta(days=sub - 1)
 
     @classmethod
     def annual(cls, year: int) -> Period:
         return cls(year=year)
+
+    @classmethod
+    def from_date(cls, d: date, frequency: Frequency = Frequency.DAILY) -> Period:
+        """Build a period containing the given date."""
+        if frequency is Frequency.ANNUAL:
+            return cls(d.year)
+        if frequency is Frequency.QUARTERLY:
+            return cls(d.year, frequency, (d.month - 1) // 3 + 1)
+        if frequency is Frequency.MONTHLY:
+            return cls(d.year, frequency, d.month)
+        if frequency is Frequency.WEEKLY:
+            return cls(d.year, frequency, (d.timetuple().tm_yday - 1) // 7 + 1)
+        return cls(d.year, frequency, d.timetuple().tm_yday)
+
+    @classmethod
+    def daily(cls, d: date) -> Period:
+        return cls.from_date(d, Frequency.DAILY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +256,7 @@ class Observation:
     provenance: Provenance
     flags: frozenset[Flag] = frozenset()
     uncertainty: Uncertainty | None = None
+    released_at: date | None = None
 
     def __post_init__(self) -> None:
         if self.value != self.value:  # NaN
@@ -220,6 +264,20 @@ class Observation:
                 "Observation value must not be NaN; a missing measurement is "
                 "represented by the absence of an Observation."
             )
+
+    def knowable_at(self, when: date) -> bool:
+        """Whether this observation had been published by `when`.
+
+        The basis of honest backtesting. A Q1 GDP estimate published in April
+        must not reach a model forecasting in March -- and the failure mode if
+        it does is silent: nothing errors, the model simply scores well on
+        information it could not have had.
+
+        An observation with no known release date is treated as NOT knowable.
+        Failing closed matters here: assuming availability is exactly the
+        optimistic error that produces flattering, wrong backtests.
+        """
+        return self.released_at is not None and self.released_at <= when
 
 
 @dataclass(frozen=True, slots=True)

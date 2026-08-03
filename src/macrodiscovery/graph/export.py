@@ -78,10 +78,13 @@ def export_dataset(
     comp = "gzip" if compress else None
 
     # 1. Tidy observations: one row per measurement, with provenance.
+    # released_at ships with the data: without it a consumer cannot do
+    # point-in-time analysis, and would have to assume every value was always
+    # available -- the assumption that produces flattering, wrong backtests.
     tidy = df[
         ["entity", "indicator", "year", "value", "unit_dimension", "unit_currency",
-         "unit_scale", "unit_basis", "flags", "prov_source", "prov_series",
-         "prov_release"]
+         "unit_scale", "unit_basis", "flags", "released_at", "prov_source",
+         "prov_series", "prov_release"]
     ].sort_values(["indicator", "entity", "year"])
     tidy.to_csv(out / f"observations{ext}", index=False, compression=comp)
     files.append(f"observations{ext}")
@@ -162,6 +165,13 @@ def export_dataset(
         "resources": files,
         "regenerate": "macrodiscovery ingest && macrodiscovery curate && macrodiscovery export",
         "caveats": [
+            "`released_at` is when a value was published, distinct from the "
+            "period it measures. For point-in-time analysis, filter to "
+            "released_at <= your as-of date; using every row regardless "
+            "gives a model information that did not exist at the time.",
+            "World Bank publishes one database-wide release date rather than "
+            "per-observation vintages, so released_at is a conservative upper "
+            "bound: the value was knowable by then, possibly earlier.",
             "Aggregate entities (EU, World, income groups) are excluded from "
             "country-level files by default.",
             "Coverage is unbalanced across countries and years. Requiring "

@@ -69,6 +69,26 @@ class Provenance:
 
 **Revisions matter.** Macro data is revised, sometimes substantially. A result computed against 2019-vintage GDP may not reproduce against 2024-vintage data. `source_release` and `retrieved_at` make vintage explicit; where a source exposes true vintages (FRED ALFRED does), the connector records it, and analysis can pin a vintage rather than silently drifting.
 
+### 3.1 `released_at` and point-in-time queries
+
+`Observation.released_at` records **when a value was published**, distinct from `period` (what it measures) and `Provenance.retrieved_at` (when we fetched it). Three different dates that are easy to conflate and expensive to confuse.
+
+This is what makes a predictive model honest. A Q1 GDP estimate published in April must not reach a model forecasting in March — and the failure mode if it does is silent. Nothing errors; the backtest simply scores well on information that did not exist, and the model fails in live use for reasons the backtest cannot reveal.
+
+```python
+panel = store.as_of_panel(indicators, as_of=date(2015, 3, 1))
+```
+
+returns only observations published on or before that date. Two properties matter:
+
+**It fails closed.** An observation with no known `released_at` is treated as *not* knowable and excluded. Assuming availability is exactly the optimistic error that produces flattering backtests, so the default must be the pessimistic one.
+
+**It reports what it excluded.** `Panel.dropped["excluded_unreleased_at_as_of"]` carries the count, so a thin point-in-time panel is visibly thin rather than quietly so.
+
+Source support varies. WDI publishes one database-wide release date — a coarse upper bound, conservative and therefore safe. FRED/ALFRED exposes true per-observation vintages and will support genuine vintage reconstruction. Market data (`market-data.md` §4) is the easy case: prices are never revised, so `released_at` is the session date.
+
+This field was added to the core type before any predictive work began, because retrofitting it would mean re-fetching every observation and rewriting every module signature. See `world-model.md` §5.
+
 ## 4. Indicator registry
 
 The registry is what makes the framework more than a spreadsheet aggregator. It holds the semantics that automated search needs in order to avoid nonsense.

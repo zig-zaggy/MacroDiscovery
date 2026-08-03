@@ -2,8 +2,8 @@
 
 Harmonized country-year macroeconomic observations with explicit units, curation status, and complete source provenance.
 
-**Dataset version:** `274695421dbc55ef`
-**Generated:** 2026-08-03T01:31:23.146262+00:00
+**Dataset version:** `42a6a24b53eb720d`
+**Generated:** 2026-08-03T01:43:59.489907+00:00
 
 ## Contents
 
@@ -29,6 +29,8 @@ Each indicator carries a `unit_dimension` and an `aggregation_rule`. These are n
 
 ## Caveats
 
+- `released_at` is when a value was published, distinct from the period it measures. For point-in-time analysis, filter to released_at <= your as-of date; using every row regardless gives a model information that did not exist at the time.
+- World Bank publishes one database-wide release date rather than per-observation vintages, so released_at is a conservative upper bound: the value was knowable by then, possibly earlier.
 - Aggregate entities (EU, World, income groups) are excluded from country-level files by default.
 - Coverage is unbalanced across countries and years. Requiring complete coverage on several indicators can reduce the panel to a small, unrepresentative subset -- check missingness before listwise deletion.
 - Values are as published by the source at the recorded release; macroeconomic data is revised, so results may differ against a later vintage.
