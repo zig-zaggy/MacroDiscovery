@@ -1,8 +1,12 @@
-# Data cache — raw source responses and derived stores are never committed.
-# See ADR-0005: upstream licensing does not permit redistribution.
+# Working data — raw source responses and the Parquet store stay local.
+# Large, regenerable, and mixed-licence. The redistributable products built
+# from it live in dataset/ and ARE committed; see ADR-0005 and ADR-0008.
 data/
 cache/
 *.parquet
+
+# dataset/ is deliberately NOT ignored: it holds the licence-gated,
+# openly-licensed data products this project publishes.
 
 # Secrets — FRED requires an API key.
 .env
@@ -35,3 +39,6 @@ Thumbs.db
 *.pth
 build/
 dist/
+
+# Word lock files
+~$*

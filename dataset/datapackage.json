@@ -1,0 +1,36 @@
+{
+  "name": "macrodiscovery-wdi",
+  "title": "MacroDiscovery harmonized macroeconomic dataset",
+  "description": "Harmonized country-year macroeconomic observations with explicit units, curation status, and source provenance. Curated indicators carry verified dimension and aggregation metadata.",
+  "dataset_version": "274695421dbc55ef",
+  "generated_at": "2026-08-03T01:31:23.146262+00:00",
+  "curated_only": true,
+  "counts": {
+    "observations": 64787,
+    "indicators": 11,
+    "entities": 215,
+    "year_min": 1990,
+    "year_max": 2023
+  },
+  "sources": [
+    {
+      "id": "worldbank",
+      "license": "CC BY 4.0",
+      "license_url": "https://datacatalog.worldbank.org/public-licenses",
+      "attribution": "World Bank World Development Indicators, CC BY 4.0",
+      "redistribution": "permitted"
+    }
+  ],
+  "resources": [
+    "observations.csv.gz",
+    "panel.csv.gz",
+    "indicators.csv",
+    "entities.csv"
+  ],
+  "regenerate": "macrodiscovery ingest && macrodiscovery curate && macrodiscovery export",
+  "caveats": [
+    "Aggregate entities (EU, World, income groups) are excluded from country-level files by default.",
+    "Coverage is unbalanced across countries and years. Requiring complete coverage on several indicators can reduce the panel to a small, unrepresentative subset -- check missingness before listwise deletion.",
+    "Values are as published by the source at the recorded release; macroeconomic data is revised, so results may differ against a later vintage."
+  ]
+}

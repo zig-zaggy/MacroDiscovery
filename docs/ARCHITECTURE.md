@@ -59,27 +59,35 @@ The long-term direction: models combining differential equations for state evolu
 
 ## 4. Package layout
 
+Implemented (✓) and planned. The full shape is listed so boundaries are fixed in advance and the first implementation does not accidentally couple things that should stay separate.
+
 ```
 macrodiscovery/
-├── docs/                         # This design. Currently the whole repository.
-│   ├── ARCHITECTURE.md
-│   ├── ROADMAP.md
-│   ├── adr/                      # Decision records
-│   └── specs/                    # Component specifications
-└── src/macrodiscovery/           # (Not yet implemented — planned layout)
+├── docs/                         # Design: specs and decision records
+├── dataset/                    ✓ # Published data products (licence-gated)
+├── tests/                      ✓ # 74 tests
+└── src/macrodiscovery/
+    ├── types.py                ✓ # Observation, Provenance, Indicator, Entity
     ├── sources/                  # One module per external source
-    │   ├── base.py               #   DataSource protocol
-    │   ├── worldbank.py          #   World Bank WDI
+    │   ├── base.py             ✓ #   DataSource ABC: cache, retry, pagination
+    │   ├── cache.py            ✓ #   Content-addressed raw response cache
+    │   ├── licenses.py         ✓ #   Per-source redistribution gate
+    │   ├── worldbank.py        ✓ #   World Bank WDI
+    │   ├── comtrade.py           #   UN Comtrade (trade edges)
     │   ├── fred.py               #   FRED
     │   └── owid.py               #   Our World in Data
     ├── harmonize/                # Raw records -> canonical Observations
-    │   ├── countries.py          #   ISO-3166 resolution, historical entities
-    │   ├── units.py              #   Unit conversion and currency handling
-    │   └── provenance.py         #   Transformation recording
+    │   └── worldbank.py        ✓ #   WDI harmonizer with provenance
+    ├── registry/                 # The semantics that make search safe
+    │   ├── entities.py         ✓ #   ISO-3166, historical entities, aggregates
+    │   ├── indicators.py       ✓ #   Registry + hand-curated seed
+    │   ├── curation.py         ✓ #   Assisted metadata proposals
+    │   └── promote.py          ✓ #   Curation tiering (ADR-0006)
     ├── graph/                    # The temporal knowledge graph
-    │   ├── schema.py             #   Node/edge/indicator types
-    │   ├── store.py              #   Persistence and versioning
-    │   └── query.py              #   Slice extraction -> panels
+    │   ├── store.py            ✓ #   Parquet store, panels, dataset versions
+    │   ├── export.py           ✓ #   Redistributable data products
+    │   ├── schema.py             #   Node/edge types
+    │   └── query.py              #   Slice extraction
     ├── modules/                  # Analytical modules (the plugin surface)
     │   ├── base.py               #   AnalyticalModule ABC, Evidence types
     │   ├── symbolic/             #   Hypothesis engine (first module)
@@ -91,10 +99,8 @@ macrodiscovery/
     │   └── literature/           #   Literature retrieval and comparison
     ├── validation/               # The falsification gauntlet
     ├── synthesis/                # Evidence -> hypothesis reports
-    └── cli.py                    # Researcher-facing entrypoint
+    └── cli.py                  ✓ # ingest / curate / export / status / panel
 ```
-
-Module directories are created as they are implemented; the list above is the target shape, and its purpose is to fix the boundaries now so that the first implementation does not accidentally couple things that should stay separate.
 
 ## 5. Where the philosophy is enforced
 
@@ -142,3 +148,4 @@ Recorded as ADRs in `docs/adr/`:
 - [ADR-0005](adr/0005-licensing-and-openness.md) — Licensing and openness
 - [ADR-0006](adr/0006-tiered-indicator-curation.md) — Tiered indicator curation for a wide data sweep
 - [ADR-0007](adr/0007-computation-before-language.md) — Computation before language; LLM synthesis last
+- [ADR-0008](adr/0008-publishing-data-products.md) — Publishing data products under a licence gate

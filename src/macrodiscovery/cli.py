@@ -61,6 +61,39 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_curate(args: argparse.Namespace) -> int:
+    """Build the indicator registry from a source catalog."""
+    from .registry.promote import build_registry, review_queue
+
+    root = Path(args.data)
+    cache, _, reg_dir = _paths(root)
+    source = WorldBankSource(cache, offline=args.offline)
+
+    print(f"Fetching {source.id} catalog ...")
+    descs = list(source.catalog())
+    print(f"  {len(descs)} indicators\n")
+
+    registry, report = build_registry(descs, auto_promote=not args.no_auto_promote)
+    print(report.summary())
+    if report.by_layer:
+        print("\nAuto-promoted by layer:")
+        for layer, n in sorted(report.by_layer.items(), key=lambda kv: -kv[1]):
+            print(f"  {layer:<13} {n}")
+
+    reg_dir.mkdir(parents=True, exist_ok=True)
+    out = reg_dir / "indicators.json"
+    registry.save(out)
+    print(f"\nRegistry written to {out}")
+
+    if args.show_review_queue:
+        queue = review_queue(descs, limit=args.show_review_queue)
+        print(f"\nTop {len(queue)} candidates for human review:")
+        for p in queue:
+            print(f"  {p.indicator_id:<28} {p.unit.unit}  agg={p.aggregation.value}")
+            print(f"      {p.label[:72]}")
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     root = Path(args.data)
     cache, store, reg_dir = _paths(root)
@@ -84,6 +117,34 @@ def cmd_status(args: argparse.Namespace) -> int:
         for layer, (curated, total) in indicators.coverage().items():
             if total:
                 print(f"  {layer.name:<13} {curated}/{total} curated")
+    return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    """Write a redistributable dataset."""
+    from .graph.export import export_dataset
+    from .sources.licenses import RedistributionBlocked
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    ind_path = reg_dir / "indicators.json"
+    if not ind_path.exists():
+        print("No indicator registry. Run `macrodiscovery curate` first.")
+        return 1
+
+    indicators = IndicatorRegistry.load(ind_path)
+    entities = EntityRegistry.load(reg_dir / "entities.json")
+    try:
+        report = export_dataset(
+            store, indicators, entities, args.out,
+            curated_only=not args.include_uncurated,
+        )
+    except RedistributionBlocked as exc:
+        print(f"Export blocked by licensing:\n{exc}")
+        return 1
+    print(report.summary())
+    for f in report.files:
+        print(f"  {f}")
     return 0
 
 
@@ -118,8 +179,22 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--offline", action="store_true", help="cache only, no network")
     ing.set_defaults(func=cmd_ingest)
 
+    cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
+    cur.add_argument("--offline", action="store_true", help="cache only, no network")
+    cur.add_argument("--no-auto-promote", action="store_true",
+                     help="mark everything uncurated, even high-confidence proposals")
+    cur.add_argument("--show-review-queue", type=int, metavar="N", default=0,
+                     help="list N near-miss indicators worth curating by hand")
+    cur.set_defaults(func=cmd_curate)
+
     st = sub.add_parser("status", help="what is stored")
     st.set_defaults(func=cmd_status)
+
+    exp = sub.add_parser("export", help="write a redistributable dataset")
+    exp.add_argument("--out", default="dataset", help="output directory (default: ./dataset)")
+    exp.add_argument("--include-uncurated", action="store_true",
+                     help="also export indicators whose metadata is unverified")
+    exp.set_defaults(func=cmd_export)
 
     pan = sub.add_parser("panel", help="extract and describe a panel")
     pan.add_argument("indicators", nargs="+")

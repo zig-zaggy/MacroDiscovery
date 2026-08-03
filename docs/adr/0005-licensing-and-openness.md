@@ -1,6 +1,8 @@
 # ADR-0005: Licensing and openness
 
-**Status:** proposed — needs a decision from the project owner · **Date:** 2026-08-02
+**Status:** partly superseded by [ADR-0008](0008-publishing-data-products.md) · **Date:** 2026-08-02
+
+> **Update (2026-08-02):** the "no redistribution" default below is superseded by ADR-0008, which publishes data products behind a per-source licence gate. The per-source review requirement is retained and now mechanically enforced. The code licence question (MIT) remains open.
 
 ## Context
 
