@@ -11,6 +11,9 @@ requires-python = ">=3.11"
 authors = [{ name = "Stuart Greenlee" }]
 license = { file = "LICENSE" }
 dependencies = [
+    # certifi is not optional: Python's default CA store is empty on some
+    # Windows installs, and every HTTPS source then fails verification.
+    "certifi>=2024.2.2",
     "httpx>=0.27",
     "pandas>=2.0",
     "pyarrow>=15.0",

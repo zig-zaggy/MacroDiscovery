@@ -36,12 +36,29 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 Published data lives in [`dataset/`](dataset/). Later phases — the hypothesis engine, validation gauntlet, and analytical modules — are specified but not yet built.
 
+### Setup
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1        # PowerShell; use .venv/bin/activate on Unix
+pip install -e ".[dev]"
+pytest                            # 109 tests
 ```
-pip install -e .
-macrodiscovery ingest --layer MONETARY   # fetch and harmonize
+
+VS Code picks up `.venv` automatically from `.vscode/settings.json`. If it doesn't, use **Python: Select Interpreter** and choose `.venv`.
+
+### Use
+
+```powershell
 macrodiscovery curate                    # build the indicator registry
+macrodiscovery ingest --via-csv --resume # World Bank, resumable
+macrodiscovery ingest-bulk               # OWID, Ember, Penn World Table
+macrodiscovery ingest-fred               # FRED, with real vintages (needs a key)
+macrodiscovery status                    # what is stored
 macrodiscovery export                    # write redistributable products
 ```
+
+FRED needs a free key from [fredaccount.stlouisfed.org/apikeys](https://fredaccount.stlouisfed.org/apikeys). Put it in `data/.env` as `FRED_API_KEY=...` — that path is gitignored, and the key is stripped from cache metadata so it never lands on disk.
 
 | Document | Purpose |
 | --- | --- |

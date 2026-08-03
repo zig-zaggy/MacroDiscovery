@@ -33,7 +33,12 @@ Manifest.toml
 .DS_Store
 Thumbs.db
 .idea/
-.vscode/
+# .vscode/settings.json is committed: it points VS Code at the venv and wires
+# up pytest, which is project setup rather than personal preference. Personal
+# overrides belong in .vscode/settings.local.json.
+.vscode/*
+!.vscode/settings.json
+.vscode/settings.local.json
 
 # Editable-install artifacts
 *.pth
