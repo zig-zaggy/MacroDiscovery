@@ -90,6 +90,32 @@ LICENSES: dict[SourceId, SourceLicense] = {
         attribution="Institute for Health Metrics and Evaluation",
         note="Non-commercial terms restrict redistribution of the data itself.",
     ),
+    SourceId("owid_energy"): SourceLicense(
+        source=SourceId("owid_energy"),
+        name="CC BY 4.0",
+        url="https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data",
+        redistribution=Redistribution.PERMITTED,
+        attribution="Our World in Data, Energy dataset (CC BY 4.0); compiled from "
+        "Ember and the Energy Institute Statistical Review",
+        note="OWID's energy dataset is CC BY 4.0, and its upstream sources "
+        "(Ember CC BY 4.0, EI Statistical Review) permit reuse with attribution.",
+    ),
+    SourceId("owid_co2"): SourceLicense(
+        source=SourceId("owid_co2"),
+        name="CC BY 4.0",
+        url="https://ourworldindata.org/faqs#can-i-use-or-reproduce-your-data",
+        redistribution=Redistribution.PERMITTED,
+        attribution="Our World in Data, CO2 and Greenhouse Gas Emissions dataset "
+        "(CC BY 4.0); compiled from the Global Carbon Project",
+        note="Global Carbon Project data is CC BY 4.0.",
+    ),
+    SourceId("ember"): SourceLicense(
+        source=SourceId("ember"),
+        name="CC BY 4.0",
+        url="https://ember-energy.org/creative-commons/",
+        redistribution=Redistribution.PERMITTED,
+        attribution="Ember, Yearly Electricity Data (CC BY 4.0)",
+    ),
     SourceId("pwt"): SourceLicense(
         source=SourceId("pwt"),
         name="CC BY 4.0",

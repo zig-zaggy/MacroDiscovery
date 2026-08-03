@@ -29,7 +29,15 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     cache, store, reg_dir = _paths(root)
     source = WorldBankSource(cache, offline=args.offline)
 
-    indicators = IndicatorRegistry.seeded()
+    # Prefer the curated registry on disk if `curate` has been run: it holds
+    # far more than the hand-seed, and silently ingesting only the seed would
+    # cap the sweep without saying so.
+    reg_path = reg_dir / "indicators.json"
+    if reg_path.exists() and not args.seed_only:
+        indicators = IndicatorRegistry.load(reg_path)
+    else:
+        indicators = IndicatorRegistry.seeded()
+
     if args.indicators:
         wanted = args.indicators
     elif args.layer:
@@ -47,15 +55,95 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     n_agg = len(entities.aggregates())
     print(f"  {len(entities.countries())} countries, {n_agg} aggregates (excluded by default)")
 
+    if args.resume:
+        done = set(store.indicators())
+        skipped = [i for i in wanted if i in done]
+        wanted = [i for i in wanted if i not in done]
+        if skipped:
+            print(f"  resuming: {len(skipped)} already stored, {len(wanted)} to go")
+    if args.limit:
+        wanted = wanted[: args.limit]
+
     print(f"\nIngesting {len(wanted)} indicators ...")
     total = 0
+    failed: list[tuple[str, str]] = []
     for n, ind in enumerate(wanted, 1):
         harmonizer = WorldBankHarmonizer(entities, indicators)
-        obs = list(harmonizer.harmonize(source.series(ind, start=args.start, end=args.end)))
+        try:
+            obs = list(harmonizer.harmonize(source.series(ind, start=args.start, end=args.end)))
+        except Exception as exc:  # noqa: BLE001 - one bad series must not end the sweep
+            failed.append((ind, str(exc)[:100]))
+            print(f"  [{n}/{len(wanted)}] {ind}: FAILED {str(exc)[:80]}")
+            continue
         if obs:
             store.write(obs)
         total += len(obs)
-        print(f"  [{n}/{len(wanted)}] {ind}: {harmonizer.stats.summary()}")
+        print(f"  [{n}/{len(wanted)}] {ind}: {harmonizer.stats.summary()}", flush=True)
+
+    print(f"\n{total} observations stored. Dataset version: {store.dataset_version()}")
+    if failed:
+        print(f"{len(failed)} indicators failed:")
+        for ind, why in failed[:20]:
+            print(f"  {ind}: {why}")
+    return 0
+
+
+def cmd_ingest_bulk(args: argparse.Namespace) -> int:
+    """Ingest the open bulk-file sources: OWID, Ember, Penn World Table."""
+    from .harmonize.bulkfile import (
+        curated_indicators,
+        harmonize_ember,
+        harmonize_owid_co2,
+        harmonize_owid_energy,
+        harmonize_pwt,
+    )
+    from .sources.bulkfile import (
+        EmberSource,
+        OWIDCO2Source,
+        OWIDEnergySource,
+        PWTSource,
+    )
+
+    root = Path(args.data)
+    cache, store, reg_dir = _paths(root)
+    ent_path = reg_dir / "entities.json"
+    if not ent_path.exists():
+        print("No entity registry. Run `macrodiscovery ingest` first.")
+        return 1
+    entities = EntityRegistry.load(ent_path)
+
+    jobs = [
+        ("owid_energy", OWIDEnergySource, harmonize_owid_energy),
+        ("owid_co2", OWIDCO2Source, harmonize_owid_co2),
+        ("ember", EmberSource, harmonize_ember),
+        ("pwt", PWTSource, harmonize_pwt),
+    ]
+    if args.only:
+        jobs = [j for j in jobs if j[0] in args.only]
+
+    total = 0
+    for name, cls, harmonizer in jobs:
+        print(f"\n{name} ...", flush=True)
+        src = cls(cache, offline=args.offline)
+        try:
+            obs, stats = harmonizer(src, entities)  # type: ignore[operator]
+        except Exception as exc:  # noqa: BLE001 - one bad source must not end the run
+            print(f"  FAILED {type(exc).__name__}: {str(exc)[:120]}")
+            continue
+        if obs:
+            store.write(obs)
+        total += len(obs)
+        print(f"  {stats.summary()}")
+
+    # Merge these hand-curated indicators into the registry so they are
+    # searchable and so export carries their units.
+    ind_path = reg_dir / "indicators.json"
+    registry = (
+        IndicatorRegistry.load(ind_path) if ind_path.exists() else IndicatorRegistry.seeded()
+    )
+    for ind in curated_indicators():
+        registry.add(ind)
+    registry.save(ind_path)
 
     print(f"\n{total} observations stored. Dataset version: {store.dataset_version()}")
     return 0
@@ -177,7 +265,18 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--start", type=int, default=1960)
     ing.add_argument("--end", type=int, default=None)
     ing.add_argument("--offline", action="store_true", help="cache only, no network")
+    ing.add_argument("--seed-only", action="store_true",
+                     help="ingest only the hand-curated seed, not the full curated registry")
+    ing.add_argument("--limit", type=int, default=None,
+                     help="stop after N indicators (for a bounded first pass)")
+    ing.add_argument("--resume", action="store_true",
+                     help="skip indicators already present in the store")
     ing.set_defaults(func=cmd_ingest)
+
+    blk = sub.add_parser("ingest-bulk", help="ingest OWID, Ember, and Penn World Table")
+    blk.add_argument("--only", nargs="*", help="restrict to named sources")
+    blk.add_argument("--offline", action="store_true", help="cache only, no network")
+    blk.set_defaults(func=cmd_ingest_bulk)
 
     cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
     cur.add_argument("--offline", action="store_true", help="cache only, no network")

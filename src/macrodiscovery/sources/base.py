@@ -10,6 +10,7 @@ See `docs/specs/data-sources.md` section 1.
 
 from __future__ import annotations
 
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +41,28 @@ class SeriesDescriptor:
 
 class FetchError(RuntimeError):
     """A source request failed after retries."""
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """A context with a working CA bundle.
+
+    Python's default store is empty on some Windows installs, which makes every
+    HTTPS source fail with a certificate error. certifi supplies the roots;
+    verification is never disabled, since a source that cannot be verified is a
+    source whose data we cannot trust.
+    """
+    try:
+        import certifi
+
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
+SSL_CONTEXT = _ssl_context()
+
+# Some hosts reject the default urllib agent outright.
+USER_AGENT = "MacroDiscovery/0.1 (research; +https://github.com/zig-zaggy/MacroDiscovery)"
 
 
 class DataSource(ABC):
@@ -100,7 +123,8 @@ class DataSource(ABC):
         for attempt in range(retries):
             try:
                 self._throttle()
-                with urllib.request.urlopen(url, timeout=60) as resp:
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=120, context=SSL_CONTEXT) as resp:
                     body = resp.read()
                 return self.cache.put(str(self.id), endpoint, params, body)
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
