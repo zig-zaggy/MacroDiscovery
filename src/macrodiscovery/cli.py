@@ -164,6 +164,60 @@ def cmd_ingest_bulk(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest_fred(args: argparse.Namespace) -> int:
+    """Ingest curated FRED series, with real ALFRED vintages."""
+    from .harmonize.fred import FRED_SERIES, curated_indicators, harmonize_series
+    from .sources.fred import FredSource, MissingAPIKey
+
+    root = Path(args.data)
+    cache, store, reg_dir = _paths(root)
+    try:
+        source = FredSource(cache, offline=args.offline)
+    except MissingAPIKey as exc:
+        print(exc)
+        return 1
+
+    specs = list(FRED_SERIES)
+    if args.only:
+        wanted = {x.upper() for x in args.only}
+        specs = [s for s in specs if s.series_id.upper() in wanted]
+    if args.limit:
+        specs = specs[: args.limit]
+
+    print(f"Ingesting {len(specs)} FRED series "
+          f"({'all vintages' if not args.latest_only else 'latest only'}) ...")
+    total = 0
+    failed: list[tuple[str, str]] = []
+    for n, spec in enumerate(specs, 1):
+        try:
+            obs, stats = harmonize_series(
+                source, spec, all_vintages=not args.latest_only
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad series must not end the run
+            failed.append((spec.series_id, str(exc)[:90]))
+            print(f"  [{n}/{len(specs)}] {spec.series_id}: FAILED {str(exc)[:70]}", flush=True)
+            continue
+        if obs:
+            store.write(obs, overwrite=True)
+        total += len(obs)
+        print(f"  [{n}/{len(specs)}] {spec.series_id:<14} {stats.summary()}", flush=True)
+
+    ind_path = reg_dir / "indicators.json"
+    registry = (
+        IndicatorRegistry.load(ind_path) if ind_path.exists() else IndicatorRegistry.seeded()
+    )
+    for ind in curated_indicators():
+        registry.add(ind)
+    registry.save(ind_path)
+
+    print(f"\n{total} observations stored. Dataset version: {store.dataset_version()}")
+    if failed:
+        print(f"{len(failed)} series failed:")
+        for sid, why in failed[:15]:
+            print(f"  {sid}: {why}")
+    return 0
+
+
 def cmd_curate(args: argparse.Namespace) -> int:
     """Build the indicator registry from a source catalog."""
     from .registry.promote import build_registry, review_queue
@@ -296,6 +350,14 @@ def main(argv: list[str] | None = None) -> int:
     blk.add_argument("--only", nargs="*", help="restrict to named sources")
     blk.add_argument("--offline", action="store_true", help="cache only, no network")
     blk.set_defaults(func=cmd_ingest_bulk)
+
+    frd = sub.add_parser("ingest-fred", help="ingest curated FRED series with vintages")
+    frd.add_argument("--only", nargs="*", help="restrict to named FRED series ids")
+    frd.add_argument("--limit", type=int, default=None)
+    frd.add_argument("--latest-only", action="store_true",
+                     help="skip revision history; store only the current value")
+    frd.add_argument("--offline", action="store_true", help="cache only, no network")
+    frd.set_defaults(func=cmd_ingest_fred)
 
     cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
     cur.add_argument("--offline", action="store_true", help="cache only, no network")

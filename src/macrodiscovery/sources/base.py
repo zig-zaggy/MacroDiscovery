@@ -107,7 +107,8 @@ class DataSource(ABC):
         Cache-first is the default: it makes repeat runs offline-capable and
         keeps us from re-requesting data a source has already given us.
         """
-        fp = fingerprint(str(self.id), endpoint, params)
+        cache_params = self._cache_params(params)
+        fp = fingerprint(str(self.id), endpoint, cache_params)
         if not refresh:
             hit = self.cache.get(str(self.id), fp)
             if hit is not None:
@@ -127,7 +128,7 @@ class DataSource(ABC):
                 req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=120, context=SSL_CONTEXT) as resp:
                     body = resp.read()
-                return self.cache.put(str(self.id), endpoint, params, body)
+                return self.cache.put(str(self.id), endpoint, cache_params, body)
             except urllib.error.HTTPError as exc:
                 last_error = exc
                 # 4xx is our fault and will not improve with retrying; 5xx and
@@ -143,6 +144,15 @@ class DataSource(ABC):
                 if attempt < retries - 1:
                     time.sleep(min(2**attempt * self.backoff_base, 60.0))
         raise FetchError(f"{self.id}: {url} failed after {retries} attempts: {last_error}")
+
+    def _cache_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Params that identify a request for caching.
+
+        Overridden by sources whose requests carry a secret: an API key is not
+        part of a request's identity, and must never be written to cache
+        metadata on disk.
+        """
+        return params
 
     def _build_url(self, endpoint: str, params: dict[str, Any]) -> str:
         from urllib.parse import urlencode

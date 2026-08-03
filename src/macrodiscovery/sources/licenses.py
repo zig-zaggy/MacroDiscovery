@@ -71,7 +71,8 @@ LICENSES: dict[SourceId, SourceLicense] = {
         attribution="Federal Reserve Bank of St. Louis (FRED)",
         note="FRED aggregates ~800k series whose terms vary by originating "
         "provider. Some explicitly forbid redistribution. Not uniform, so "
-        "no blanket permission is possible.",
+        "no blanket permission is possible. Cacheable and analysable "
+        "locally; excluded from dataset/ until reviewed per series.",
     ),
     SourceId("comtrade"): SourceLicense(
         source=SourceId("comtrade"),

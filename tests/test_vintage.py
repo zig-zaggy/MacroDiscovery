@@ -148,3 +148,38 @@ class TestHighFrequencyPeriods:
     def test_period_ordering_via_date(self) -> None:
         assert Period.daily(date(2024, 1, 1)).to_date() < Period.daily(date(2024, 6, 1)).to_date()
         assert Period.annual(2020).to_date() < Period.annual(2021).to_date()
+
+
+class TestVintageSelection:
+    """With a revision history, as_of must return the LATEST value published by
+    that date -- not an arbitrary surviving one."""
+
+    @pytest.fixture
+    def revised(self, tmp_path: Path) -> ObservationStore:
+        s = ObservationStore(tmp_path / "store")
+        # One period, three published values -- the real Q1-2024 GDP pattern.
+        s.write(
+            [
+                _obs(2024, 22768.9, date(2024, 4, 25)),
+                _obs(2024, 22749.8, date(2024, 5, 30)),
+                _obs(2024, 22758.8, date(2024, 6, 27)),
+            ]
+        )
+        return s
+
+    def test_returns_latest_published_by_as_of(self, revised: ObservationStore) -> None:
+        got = {
+            d: revised.as_of_panel(["GDP"], as_of=d).frame.iloc[0, 0]
+            for d in (date(2024, 5, 1), date(2024, 6, 15), date(2025, 1, 1))
+        }
+        assert got[date(2024, 5, 1)] == 22768.9   # only the April print exists
+        assert got[date(2024, 6, 15)] == 22749.8  # May revision supersedes it
+        assert got[date(2025, 1, 1)] == 22758.8   # June revision is final
+
+    def test_reports_superseded_count(self, revised: ObservationStore) -> None:
+        panel = revised.as_of_panel(["GDP"], as_of=date(2025, 1, 1))
+        assert panel.dropped["superseded_revisions"] == 2
+
+    def test_one_row_per_period_despite_revisions(self, revised: ObservationStore) -> None:
+        panel = revised.as_of_panel(["GDP"], as_of=date(2025, 1, 1))
+        assert len(panel.frame) == 1

@@ -331,6 +331,20 @@ class ObservationStore:
         full = self.read(indicators, entities=entities, start=start, end=end)
         dropped["excluded_unreleased_at_as_of"] = len(full) - len(df)
 
+        # A vintage source stores every revision, so one period can survive the
+        # as_of filter several times. The value a forecaster actually saw is
+        # the LATEST one published by then -- taking any other is as wrong as
+        # ignoring vintages altogether.
+        if not df.empty:
+            before = len(df)
+            df = df.sort_values("released_at").drop_duplicates(
+                subset=["entity", "indicator", "year", "frequency", "subperiod"],
+                keep="last",
+            )
+            superseded = before - len(df)
+            if superseded:
+                dropped["superseded_revisions"] = superseded
+
         if df.empty:
             return Panel(
                 frame=pd.DataFrame(),
