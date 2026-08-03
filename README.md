@@ -32,9 +32,9 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 ## Status
 
-**Phase 1 — data acquisition.** Working: World Bank connector, harmonizer with full provenance, entity and indicator registries, Parquet store with point-in-time queries, and licence-gated data export. 1,281 curated indicators across all ten domain layers; 90 tests.
+**Phase 1 — data acquisition.** Working: World Bank connector, harmonizer with full provenance, entity and indicator registries, Parquet store with point-in-time (vintage) queries, and licence-gated data export. 1,281 curated indicators across all ten domain layers; 113 tests.
 
-Published data lives in [`dataset/`](dataset/). Later phases — the hypothesis engine, validation gauntlet, and analytical modules — are specified but not yet built.
+**6.2 million observations** across 1,063 indicators, 219 countries, 1750-2026, from six free sources — see [`dataset/CONTENTS.md`](dataset/CONTENTS.md) for the full inventory. The data files are not committed (large, and the redistribution decision is open); running the commands below reproduces them. Later phases — the hypothesis engine, validation gauntlet, and analytical modules — are specified but not yet built.
 
 ### Setup
 
@@ -42,7 +42,7 @@ Published data lives in [`dataset/`](dataset/). Later phases — the hypothesis 
 python -m venv .venv
 .venv\Scripts\Activate.ps1        # PowerShell; use .venv/bin/activate on Unix
 pip install -e ".[dev]"
-pytest                            # 109 tests
+pytest                            # 113 tests
 ```
 
 VS Code picks up `.venv` automatically from `.vscode/settings.json`. If it doesn't, use **Python: Select Interpreter** and choose `.venv`.
@@ -96,6 +96,6 @@ Two failure modes would make this project worthless, and the design guards again
 
 **Code: [MIT](LICENSE).** Use it, modify it, sell it, embed it in closed-source work — just keep the copyright notice.
 
-**Data: CC BY 4.0, and not ours to relicense.** Everything under [`dataset/`](dataset/) is derived from third-party sources, so attribution is owed to *them*, not to this project. Each source and its required attribution is recorded in `dataset/datapackage.json`.
+**Data: CC BY 4.0, and not ours to relicense.** Everything under [`dataset/`](dataset/CONTENTS.md) is derived from third-party sources, so attribution is owed to *them*, not to this project. Each source and its required attribution is recorded in `dataset/datapackage.json`.
 
 The two are separate on purpose. A licence gate in `macrodiscovery.sources.licenses` records the review status of every source and refuses to export anything not reviewed as redistributable — so FRED, UN Comtrade, and IHME can be fetched and analysed locally but never reach `dataset/`. See [ADR-0008](docs/adr/0008-publishing-data-products.md).

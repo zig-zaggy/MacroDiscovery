@@ -5,8 +5,12 @@ data/
 cache/
 *.parquet
 
-# dataset/ is deliberately NOT ignored: it holds the licence-gated,
-# openly-licensed data products this project publishes.
+# dataset/ holds generated data products. The files themselves are NOT
+# committed for now -- they are large and the redistribution decision is still
+# open. dataset/CONTENTS.md is committed so the repo documents what running the
+# code produces. See ADR-0008.
+dataset/*
+!dataset/CONTENTS.md
 
 # Secrets — FRED requires an API key.
 .env
