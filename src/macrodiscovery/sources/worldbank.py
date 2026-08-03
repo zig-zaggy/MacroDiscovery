@@ -169,6 +169,87 @@ class WorldBankSource(DataSource):
                     resp,
                 )
 
+    def series_csv(
+        self, indicator: str, *, refresh: bool = False
+    ) -> Iterator[tuple[WBRecord, CachedResponse]]:
+        """Observations via the bulk CSV download rather than the JSON API.
+
+        One request per indicator instead of ~18 paginated ones, and the two
+        endpoints fail independently -- the CSV service stayed up through a
+        JSON-API outage that would otherwise have stalled a full sweep.
+
+        The CSV is wide (one column per year) and carries no `lastupdated`
+        field, so `released_at` is unavailable on this path and callers get
+        None rather than a guess.
+        """
+        import csv
+        import io
+        import zipfile
+
+        resp = self.fetch(
+            f"csv/{indicator}",
+            {"downloadformat": "csv", "indicator": indicator},
+            refresh=refresh,
+        )
+        try:
+            archive = zipfile.ZipFile(io.BytesIO(resp.body))
+        except zipfile.BadZipFile as exc:
+            raise ValueError(f"{indicator}: response was not a zip archive") from exc
+
+        names = [n for n in archive.namelist() if n.startswith("API_")]
+        if not names:
+            raise ValueError(f"{indicator}: no data file in archive")
+
+        text = archive.read(names[0]).decode("utf-8-sig", errors="replace")
+        reader = csv.reader(io.StringIO(text))
+        header: list[str] = []
+        for row in reader:
+            # The real header follows four metadata lines.
+            if row and row[0] == "Country Name":
+                header = row
+                break
+        if not header:
+            raise ValueError(f"{indicator}: no header row found")
+
+        year_cols = [(i, c) for i, c in enumerate(header) if c.strip().isdigit()]
+        for row in reader:
+            if len(row) < 4:
+                continue
+            iso3 = row[1].strip()
+            for idx, year in year_cols:
+                if idx >= len(row):
+                    continue
+                raw = row[idx].strip()
+                if not raw:
+                    continue
+                try:
+                    value = float(raw)
+                except ValueError:
+                    continue
+                yield (
+                    WBRecord(
+                        indicator=indicator,
+                        country_iso3=iso3,
+                        country_name=row[0].strip(),
+                        date=year.strip(),
+                        value=value,
+                        obs_status="",
+                        decimal=0,
+                        unit="",
+                        last_updated=None,
+                    ),
+                    resp,
+                )
+
+    def _build_url(self, endpoint: str, params: dict[str, Any]) -> str:
+        if endpoint.startswith("csv/"):
+            indicator = params["indicator"]
+            return (
+                f"https://api.worldbank.org/v2/en/indicator/{indicator}"
+                f"?downloadformat=csv"
+            )
+        return super()._build_url(endpoint, params)
+
     def total_pages(self, response: CachedResponse) -> int | None:
         payload = response.json()
         if isinstance(payload, list) and payload and isinstance(payload[0], dict):

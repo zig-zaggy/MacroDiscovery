@@ -76,6 +76,7 @@ class DataSource(ABC):
     layers: frozenset[Layer]
     base_url: str
     rate_limit_seconds: float = 0.0
+    backoff_base: float = 1.0  # Seconds; doubles per retry, capped at 60.
 
     def __init__(self, cache: RawCache, *, offline: bool = False) -> None:
         self.cache = cache
@@ -127,10 +128,20 @@ class DataSource(ABC):
                 with urllib.request.urlopen(req, timeout=120, context=SSL_CONTEXT) as resp:
                     body = resp.read()
                 return self.cache.put(str(self.id), endpoint, params, body)
+            except urllib.error.HTTPError as exc:
+                last_error = exc
+                # 4xx is our fault and will not improve with retrying; 5xx and
+                # 429 are the server's and usually will. Public data APIs go
+                # down for minutes at a time, and a long sweep must ride that
+                # out rather than abandon a thousand indicators.
+                if exc.code < 500 and exc.code != 429:
+                    raise FetchError(f"{self.id}: {url} -> HTTP {exc.code}") from exc
+                if attempt < retries - 1:
+                    time.sleep(min(2**attempt * self.backoff_base, 60.0))
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = exc
                 if attempt < retries - 1:
-                    time.sleep(2**attempt)
+                    time.sleep(min(2**attempt * self.backoff_base, 60.0))
         raise FetchError(f"{self.id}: {url} failed after {retries} attempts: {last_error}")
 
     def _build_url(self, endpoint: str, params: dict[str, Any]) -> str:

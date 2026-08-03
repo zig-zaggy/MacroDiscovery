@@ -70,7 +70,11 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     for n, ind in enumerate(wanted, 1):
         harmonizer = WorldBankHarmonizer(entities, indicators)
         try:
-            obs = list(harmonizer.harmonize(source.series(ind, start=args.start, end=args.end)))
+            if args.via_csv:
+                records = source.series_csv(ind)
+            else:
+                records = source.series(ind, start=args.start, end=args.end)
+            obs = list(harmonizer.harmonize(records))
         except Exception as exc:  # noqa: BLE001 - one bad series must not end the sweep
             failed.append((ind, str(exc)[:100]))
             print(f"  [{n}/{len(wanted)}] {ind}: FAILED {str(exc)[:80]}")
@@ -269,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="ingest only the hand-curated seed, not the full curated registry")
     ing.add_argument("--limit", type=int, default=None,
                      help="stop after N indicators (for a bounded first pass)")
+    ing.add_argument("--via-csv", action="store_true",
+                     help="use the bulk CSV endpoint (1 request per indicator, no release date)")
     ing.add_argument("--resume", action="store_true",
                      help="skip indicators already present in the store")
     ing.set_defaults(func=cmd_ingest)
