@@ -178,8 +178,15 @@ class ObservationStore:
     def _path(self, indicator: str) -> Path:
         return self.root / f"indicator={indicator}" / "data.parquet"
 
-    def write(self, observations: Iterable[Observation]) -> dict[str, int]:
-        """Write observations, grouped by indicator. Returns counts written."""
+    def write(
+        self, observations: Iterable[Observation], *, overwrite: bool = False
+    ) -> dict[str, int]:
+        """Write observations, grouped by indicator. Returns counts written.
+
+        `overwrite` skips the read-merge-dedupe cycle. Safe when the caller
+        knows it holds the complete set for an indicator -- a full re-ingest of
+        one series -- and much faster, since merging dominates a bulk sweep.
+        """
         rows: dict[str, list[dict[str, object]]] = {}
         for o in observations:
             rows.setdefault(str(o.indicator), []).append(_to_row(o))
@@ -189,7 +196,7 @@ class ObservationStore:
             path = self._path(indicator)
             path.parent.mkdir(parents=True, exist_ok=True)
             df = pd.DataFrame(items, columns=COLUMNS)
-            if path.exists():
+            if path.exists() and not overwrite:
                 existing = pd.read_parquet(path)
                 df = pd.concat([existing, df], ignore_index=True)
                 # Same entity/period/source is a re-fetch, not a new fact. Keep

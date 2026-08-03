@@ -178,9 +178,8 @@ class WorldBankSource(DataSource):
         endpoints fail independently -- the CSV service stayed up through a
         JSON-API outage that would otherwise have stalled a full sweep.
 
-        The CSV is wide (one column per year) and carries no `lastupdated`
-        field, so `released_at` is unavailable on this path and callers get
-        None rather than a guess.
+        The CSV is wide (one column per year) and carries its release date in a
+        "Last Updated Date" preamble row, which is used for `released_at`.
         """
         import csv
         import io
@@ -201,15 +200,28 @@ class WorldBankSource(DataSource):
             raise ValueError(f"{indicator}: no data file in archive")
 
         text = archive.read(names[0]).decode("utf-8-sig", errors="replace")
-        reader = csv.reader(io.StringIO(text))
-        header: list[str] = []
-        for row in reader:
-            # The real header follows four metadata lines.
-            if row and row[0] == "Country Name":
-                header = row
+
+        # The preamble varies: usually four lines, but blank lines and an
+        # optional "Last Updated Date" row move it. Scan for the header rather
+        # than assuming a fixed offset.
+        lines = text.splitlines()
+        header_idx = -1
+        last_updated: str | None = None
+        for i, line in enumerate(lines[:12]):
+            if line.startswith('"Last Updated Date"'):
+                parts = next(csv.reader([line]), [])
+                if len(parts) > 1 and parts[1].strip():
+                    last_updated = parts[1].strip()
+            if line.startswith('"Country Name"') or line.startswith("Country Name,"):
+                header_idx = i
                 break
+        if header_idx < 0:
+            raise ValueError(f"{indicator}: no header row found in {names[0]}")
+
+        reader = csv.reader(io.StringIO("\n".join(lines[header_idx:])))
+        header = next(reader, [])
         if not header:
-            raise ValueError(f"{indicator}: no header row found")
+            raise ValueError(f"{indicator}: empty header row")
 
         year_cols = [(i, c) for i, c in enumerate(header) if c.strip().isdigit()]
         for row in reader:
@@ -236,7 +248,7 @@ class WorldBankSource(DataSource):
                         obs_status="",
                         decimal=0,
                         unit="",
-                        last_updated=None,
+                        last_updated=last_updated,
                     ),
                     resp,
                 )

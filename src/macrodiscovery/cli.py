@@ -46,14 +46,23 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     else:
         wanted = [i.id for i in indicators.searchable()]
 
-    print(f"Resolving entities from {source.id} ...")
-    wb_entities = source.entities()
-    entities = EntityRegistry.with_historical(entities_from_worldbank(wb_entities))
+    ent_path = reg_dir / "entities.json"
+    if ent_path.exists() and not args.refresh_entities:
+        # Entities change on the scale of geopolitics, not of a sweep. Reusing
+        # the saved registry also keeps a long run from depending on an
+        # endpoint that may be down while the data endpoint is fine.
+        entities = EntityRegistry.load(ent_path)
+        print(f"Entities: {len(entities.countries())} countries from {ent_path}")
+    else:
+        print(f"Resolving entities from {source.id} ...")
+        wb_entities = source.entities()
+        entities = EntityRegistry.with_historical(entities_from_worldbank(wb_entities))
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        entities.save(ent_path)
+        n_agg = len(entities.aggregates())
+        print(f"  {len(entities.countries())} countries, {n_agg} aggregates (excluded)")
     reg_dir.mkdir(parents=True, exist_ok=True)
-    entities.save(reg_dir / "entities.json")
     indicators.save(reg_dir / "indicators.json")
-    n_agg = len(entities.aggregates())
-    print(f"  {len(entities.countries())} countries, {n_agg} aggregates (excluded by default)")
 
     if args.resume:
         done = set(store.indicators())
@@ -80,9 +89,11 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             print(f"  [{n}/{len(wanted)}] {ind}: FAILED {str(exc)[:80]}")
             continue
         if obs:
-            store.write(obs)
+            # The CSV download is the complete series, so merging with what is
+            # already on disk is pure overhead -- it dominated the sweep.
+            store.write(obs, overwrite=args.via_csv)
         total += len(obs)
-        print(f"  [{n}/{len(wanted)}] {ind}: {harmonizer.stats.summary()}", flush=True)
+        print(f"  [{n}/{len(wanted)}] {ind}: {len(obs)} obs", flush=True)
 
     print(f"\n{total} observations stored. Dataset version: {store.dataset_version()}")
     if failed:
@@ -273,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
                      help="ingest only the hand-curated seed, not the full curated registry")
     ing.add_argument("--limit", type=int, default=None,
                      help="stop after N indicators (for a bounded first pass)")
+    ing.add_argument("--refresh-entities", action="store_true",
+                     help="re-fetch the entity list instead of reusing the saved registry")
     ing.add_argument("--via-csv", action="store_true",
                      help="use the bulk CSV endpoint (1 request per indicator, no release date)")
     ing.add_argument("--resume", action="store_true",
