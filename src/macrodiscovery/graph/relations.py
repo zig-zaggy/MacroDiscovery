@@ -216,6 +216,24 @@ class RelationStore:
         df = self.read(**kw)  # type: ignore[arg-type]
         return [_from_row(r) for _, r in df.iterrows()]
 
+    def ingested(self, kind: str) -> set[tuple[str, int, str]]:
+        """Which (reporter, year, source_series) combinations are already stored.
+
+        Reads only the columns needed rather than materialising every relation:
+        a resumable sweep asks this before each request, and loading millions of
+        rows to answer it would cost more than the fetch it avoids.
+        """
+        done: set[tuple[str, int, str]] = set()
+        for path in sorted((self.root / f"kind={kind}").glob("year=*/data.parquet")):
+            try:
+                df = pd.read_parquet(path, columns=["reported_by", "year", "prov_series"])
+            except Exception:  # noqa: BLE001 - a damaged partition is re-fetched
+                continue
+            for reporter, year, series in df.itertuples(index=False):
+                if reporter:
+                    done.add((str(reporter), int(year), str(series)))
+        return done
+
     # -- network views ---------------------------------------------------
 
     def adjacency(

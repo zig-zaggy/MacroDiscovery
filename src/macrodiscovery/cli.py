@@ -237,7 +237,10 @@ def cmd_ingest_trade(args: argparse.Namespace) -> int:
 
     print("Loading Comtrade reference tables ...", flush=True)
     code_map = source.code_to_iso3()
-    iso_to_code = {v: k for k, v in code_map.items()}
+    # Not the inverse of code_map: several ISO-3 codes have multiple M49
+    # codes, and inverting picks the wrong one (USA -> 840, a partner-only
+    # code, instead of 842). See ComtradeSource.reporter_codes.
+    iso_to_code = source.reporter_codes()
     print(f"  {len(code_map)} countries mapped from M49 codes")
 
     if args.reporters:
@@ -251,27 +254,43 @@ def cmd_ingest_trade(args: argparse.Namespace) -> int:
 
     years = list(range(args.start, args.end + 1))
     flows = ["X", "M"] if args.both_directions else ["X"]
+
+    # Build the work list up front so resume can skip what is already stored.
+    # A full sweep is hours of throttled requests; without this, any
+    # interruption restarts from nothing.
+    plan = [
+        (iso, code, year, flow)
+        for iso, code in wanted
+        for year in years
+        for flow in flows
+    ]
+    if args.resume:
+        done = relations.ingested("trades_with")
+        before = len(plan)
+        plan = [
+            (iso, code, year, flow)
+            for iso, code, year, flow in plan
+            if (iso, year, f"{flow}:TOTAL") not in done
+        ]
+        if before != len(plan):
+            print(f"  resuming: {before - len(plan)} already stored, {len(plan)} to go")
+
     total, failed = 0, []
-    jobs = len(wanted) * len(years) * len(flows)
+    jobs = len(plan)
     print(f"\nIngesting {jobs} reporter-year-flow requests ...")
 
-    n = 0
-    for iso, code in wanted:
-        for year in years:
-            for flow in flows:
-                n += 1
-                h = ComtradeHarmonizer(entities, code_map)
-                try:
-                    rels = list(h.harmonize(source.flows(code, year, flow=flow)))
-                except Exception as exc:  # noqa: BLE001 - one bad request must not end the sweep
-                    failed.append((f"{iso}/{year}/{flow}", str(exc)[:80]))
-                    print(f"  [{n}/{jobs}] {iso} {year} {flow}: FAILED "
-                          f"{str(exc)[:60]}", flush=True)
-                    continue
-                if rels:
-                    relations.write(rels)
-                total += len(rels)
-                print(f"  [{n}/{jobs}] {iso} {year} {flow}: {h.stats.summary()}", flush=True)
+    for n, (iso, code, year, flow) in enumerate(plan, 1):
+        h = ComtradeHarmonizer(entities, code_map)
+        try:
+            rels = list(h.harmonize(source.flows(code, year, flow=flow)))
+        except Exception as exc:  # noqa: BLE001 - one bad request must not end the sweep
+            failed.append((f"{iso}/{year}/{flow}", str(exc)[:80]))
+            print(f"  [{n}/{jobs}] {iso} {year} {flow}: FAILED {str(exc)[:60]}", flush=True)
+            continue
+        if rels:
+            relations.write(rels)
+        total += len(rels)
+        print(f"  [{n}/{jobs}] {iso} {year} {flow}: {h.stats.summary()}", flush=True)
 
     print(f"\n{total:,} relations stored. Version: {relations.dataset_version()}")
     if failed:
@@ -502,6 +521,8 @@ def main(argv: list[str] | None = None) -> int:
     trd.add_argument("--both-directions", action="store_true",
                      help="ingest imports as well as exports (doubles requests)")
     trd.add_argument("--limit", type=int, default=None)
+    trd.add_argument("--resume", action="store_true",
+                     help="skip reporter-years already stored")
     trd.add_argument("--offline", action="store_true")
     trd.set_defaults(func=cmd_ingest_trade)
 

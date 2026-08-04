@@ -111,6 +111,35 @@ class ComtradeSource(DataSource):
     def partners(self, *, refresh: bool = False) -> list[ComtradeArea]:
         return self._areas("files/v1/app/reference/partnerAreas.json", "Partner", refresh=refresh)
 
+    def reporter_codes(self, *, refresh: bool = False) -> dict[str, int]:
+        """ISO-3 -> the M49 code to use when *querying* that reporter.
+
+        Not the inverse of `code_to_iso3`. Sixteen countries have several M49
+        codes -- historical ones (East and West Germany) alongside the current
+        one, and partner-only codes that no reporter uses. Inverting the merged
+        map silently picks whichever came last, which for the USA yields 840
+        (partner-only) rather than 842, and the query then returns nothing at
+        all rather than failing loudly.
+        """
+        # Comtrade marks a discontinued entity in its NAME, not its code:
+        # "USA and Puerto Rico (...1980)" sits alongside "USA", and
+        # "Fed. Rep. of Germany (...1990)" alongside "Germany". Code order does
+        # not identify the current one -- 841 is historical while 842 is
+        # current -- so the marker is what to filter on.
+        candidates: dict[str, list[ComtradeArea]] = {}
+        for area in self.reporters(refresh=refresh):
+            if not area.iso3 or area.is_group or area.code == WORLD_CODE:
+                continue
+            candidates.setdefault(area.iso3, []).append(area)
+
+        out: dict[str, int] = {}
+        for iso3, areas in candidates.items():
+            current = [a for a in areas if "..." not in a.name]
+            # Sort so the choice does not depend on response ordering.
+            chosen = sorted(current or areas, key=lambda a: a.code)[0]
+            out[iso3] = chosen.code
+        return out
+
     def code_to_iso3(self, *, refresh: bool = False) -> dict[int, str]:
         """M49 numeric -> ISO-3, for real countries only.
 

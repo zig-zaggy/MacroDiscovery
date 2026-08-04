@@ -366,3 +366,50 @@ class TestComtradeHarmonization:
         rels = list(h.harmonize(iter([(rec, self._resp(tmp_path))])))
         assert rels[0].flags == frozenset()
         assert "estimation_flag=4" in (rels[0].provenance.source_release or "")
+
+
+class TestReporterCodeResolution:
+    """Comtrade gives several M49 codes per country, and picking the wrong one
+    returns an empty response rather than an error."""
+
+    def _source(self, tmp_path: Path, areas):  # type: ignore[no-untyped-def]
+        from macrodiscovery.sources.cache import RawCache
+        from macrodiscovery.sources.comtrade import ComtradeArea, ComtradeSource
+
+        src = ComtradeSource(RawCache(tmp_path), offline=True)
+        src.reporters = lambda **kw: [ComtradeArea(*a) for a in areas]  # type: ignore[method-assign]
+        return src
+
+    def test_prefers_the_current_entity_over_a_historical_one(self, tmp_path: Path) -> None:
+        """841 is 'USA and Puerto Rico (...1980)'; 842 is 'USA'. Code order
+        does not identify the current entity -- the name marker does."""
+        src = self._source(tmp_path, [
+            (841, "USA and Puerto Rico (...1980)", "USA", False),
+            (842, "USA", "USA", False),
+        ])
+        assert src.reporter_codes()["USA"] == 842
+
+    def test_handles_germany_where_historical_code_is_higher(self, tmp_path: Path) -> None:
+        """DEU inverts the USA case: 276 is current, 280 historical. A rule
+        based on code order would get exactly one of the two right."""
+        src = self._source(tmp_path, [
+            (280, "Fed. Rep. of Germany (...1990)", "DEU", False),
+            (276, "Germany", "DEU", False),
+        ])
+        assert src.reporter_codes()["DEU"] == 276
+
+    def test_is_not_the_inverse_of_code_to_iso3(self, tmp_path: Path) -> None:
+        """Inverting the merged reporter+partner map silently picks whichever
+        code came last, which is how USA resolved to a partner-only 840."""
+        src = self._source(tmp_path, [(842, "USA", "USA", False)])
+        src.partners = lambda **kw: []  # type: ignore[method-assign]
+        inverted = {v: k for k, v in src.code_to_iso3().items()}
+        assert src.reporter_codes()["USA"] == 842
+        assert inverted["USA"] == 842  # agree here, but only because there is one code
+
+    def test_groups_are_excluded(self, tmp_path: Path) -> None:
+        src = self._source(tmp_path, [
+            (97, "EU-27", "EUR", True),
+            (842, "USA", "USA", False),
+        ])
+        assert "EUR" not in src.reporter_codes()
