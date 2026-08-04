@@ -13,9 +13,9 @@ single indicator.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
-import numpy as np
 import pandas as pd
 
 from .graph.store import ObservationStore
@@ -164,8 +164,6 @@ def check_impossible_values(df: pd.DataFrame) -> list[Finding]:
     return out
 
 
-import re
-
 # Labels that describe a share of a whole, which cannot legitimately exceed
 # ~100%. Enrolment ratios and a few debt-to-reserve measures can exceed it, so
 # the threshold below is deliberately loose -- the target is values off by a
@@ -210,7 +208,9 @@ def check_ratio_scaling(
     # median of 44 -- that series is fine. SH.H2O.SAFE.ZS has a median of 3,200,
     # which no share of a population can have. Judging on the maximum would
     # condemn both.
-    stats = ratios.groupby("indicator")["value"].agg(["median", "max", "size"])
+    stats = ratios.groupby("indicator")["value"].agg(
+        ["median", "max", "size"]
+    )
     for ind, row in stats.iterrows():
         entry = registry.get(str(ind))
         label = entry.label if entry else ""

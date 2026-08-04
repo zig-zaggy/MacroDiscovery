@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 from ..registry.entities import EntityRegistry
 from ..sources.bulkfile import EMBER, OWID_CO2, OWID_ENERGY, PWT, BulkFileSource, PWTSource
@@ -21,7 +21,6 @@ from ..sources.cache import CachedResponse, fingerprint
 from ..types import (
     AggRule,
     CurationTier,
-    EntityId,
     Flag,
     Identity,
     Indicator,

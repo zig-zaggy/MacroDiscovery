@@ -308,7 +308,9 @@ _FLOW_MARKERS: tuple[str, ...] = (
 )
 
 
-def propose_aggregation(name: str, unit: Unit, indicator_id: str = "") -> tuple[AggRule, Confidence]:
+def propose_aggregation(
+    name: str, unit: Unit, indicator_id: str = ""
+) -> tuple[AggRule, Confidence]:
     """Propose how a series aggregates across time.
 
     Both the ID convention and the name are used. The ID is the stronger

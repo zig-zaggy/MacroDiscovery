@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 from ..sources.cache import CachedResponse, fingerprint
 from ..sources.fred import FRED, FredRecord, FredSource, parse_fred_date
