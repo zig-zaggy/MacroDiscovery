@@ -289,3 +289,80 @@ class TestNetFlowsMayBeNegative:
     def test_a_gross_stock_is_still_flagged(self) -> None:
         ind = _ind("POP", "Population, total", Unit("count"), CurationTier.PROPOSED)
         assert not check_sign(ind, pd.Series([100.0, -5.0])).passed
+
+
+class TestComtradeHarmonization:
+    """Comtrade is the first source producing edges rather than observations."""
+
+    def _harmonizer(self):  # type: ignore[no-untyped-def]
+        from macrodiscovery.harmonize.comtrade import ComtradeHarmonizer
+        from macrodiscovery.registry.entities import EntityRegistry
+        from macrodiscovery.types import Entity, EntityKind
+
+        entities = EntityRegistry([
+            Entity(id=EntityId(c), name=c, kind=EntityKind.COUNTRY)
+            for c in ("USA", "DEU", "FRA")
+        ])
+        return ComtradeHarmonizer(entities, {842: "USA", 276: "DEU", 250: "FRA"})
+
+    def _record(self, reporter: int, partner: int, flow: str, value: float):  # type: ignore[no-untyped-def]
+        from macrodiscovery.sources.comtrade import ComtradeRecord
+
+        return ComtradeRecord(
+            reporter_code=reporter, partner_code=partner, flow_code=flow,
+            commodity="TOTAL", year=2022, value_usd=value,
+            net_weight_kg=None, is_aggregate=True, estimation_flag=0,
+        )
+
+    def _resp(self, tmp_path: Path):  # type: ignore[no-untyped-def]
+        from macrodiscovery.sources.cache import RawCache
+
+        return RawCache(tmp_path).put("comtrade", "preview", {"x": 1}, b"{}")
+
+    def test_export_points_from_reporter_to_partner(self, tmp_path: Path) -> None:
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(self._record(842, 276, "X", 1e9), self._resp(tmp_path))])))
+        assert (rels[0].source, rels[0].target) == ("USA", "DEU")
+
+    def test_import_is_stored_in_the_direction_of_the_flow(self, tmp_path: Path) -> None:
+        """An import reported by the importer is the same physical flow as the
+        exporter's export. Storing it the other way round would make any
+        network built from a mix of X and M incoherent."""
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(self._record(842, 276, "M", 1e9), self._resp(tmp_path))])))
+        assert (rels[0].source, rels[0].target) == ("DEU", "USA")
+        assert rels[0].reported_by == "USA"
+
+    def test_world_totals_are_dropped(self, tmp_path: Path) -> None:
+        """partnerCode=0 is World. Stored as an edge it would double-count
+        every country's trade."""
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(self._record(842, 0, "X", 1e12), self._resp(tmp_path))])))
+        assert rels == []
+        assert h.stats.world_rows == 1
+
+    def test_unmapped_areas_are_dropped_not_guessed(self, tmp_path: Path) -> None:
+        """Mapping an aggregate to something plausible would invent an edge
+        that does not exist."""
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(self._record(842, 899, "X", 1e9), self._resp(tmp_path))])))
+        assert rels == []
+        assert h.stats.unknown_area == 1
+
+    def test_zero_flows_are_absent_not_measured(self, tmp_path: Path) -> None:
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(self._record(842, 276, "X", 0.0), self._resp(tmp_path))])))
+        assert rels == []
+        assert h.stats.zero_value == 1
+
+    def test_estimation_flag_is_recorded_not_interpreted(self, tmp_path: Path) -> None:
+        """Comtrade's legacyEstimationFlag is undocumented in the public API,
+        so its raw value is preserved rather than translated into a claim
+        about measurement quality."""
+        from macrodiscovery.sources.comtrade import ComtradeRecord
+
+        rec = ComtradeRecord(842, 276, "X", "TOTAL", 2022, 1e9, None, True, 4)
+        h = self._harmonizer()
+        rels = list(h.harmonize(iter([(rec, self._resp(tmp_path))])))
+        assert rels[0].flags == frozenset()
+        assert "estimation_flag=4" in (rels[0].provenance.source_release or "")

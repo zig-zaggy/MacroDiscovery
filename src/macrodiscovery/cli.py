@@ -218,6 +218,69 @@ def cmd_ingest_fred(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest_trade(args: argparse.Namespace) -> int:
+    """Ingest bilateral trade flows from UN Comtrade."""
+    from .graph.relations import RelationStore
+    from .harmonize.comtrade import ComtradeHarmonizer
+    from .sources.comtrade import ComtradeSource
+
+    root = Path(args.data)
+    cache, _, reg_dir = _paths(root)
+    ent_path = reg_dir / "entities.json"
+    if not ent_path.exists():
+        print("No entity registry. Run `macrodiscovery ingest` first.")
+        return 1
+
+    entities = EntityRegistry.load(ent_path)
+    source = ComtradeSource(cache, offline=args.offline)
+    relations = RelationStore(root / "relations")
+
+    print("Loading Comtrade reference tables ...", flush=True)
+    code_map = source.code_to_iso3()
+    iso_to_code = {v: k for k, v in code_map.items()}
+    print(f"  {len(code_map)} countries mapped from M49 codes")
+
+    if args.reporters:
+        wanted = [(iso, iso_to_code[iso]) for iso in args.reporters if iso in iso_to_code]
+    else:
+        wanted = sorted(
+            (e.id, iso_to_code[e.id]) for e in entities.countries() if e.id in iso_to_code
+        )
+    if args.limit:
+        wanted = wanted[: args.limit]
+
+    years = list(range(args.start, args.end + 1))
+    flows = ["X", "M"] if args.both_directions else ["X"]
+    total, failed = 0, []
+    jobs = len(wanted) * len(years) * len(flows)
+    print(f"\nIngesting {jobs} reporter-year-flow requests ...")
+
+    n = 0
+    for iso, code in wanted:
+        for year in years:
+            for flow in flows:
+                n += 1
+                h = ComtradeHarmonizer(entities, code_map)
+                try:
+                    rels = list(h.harmonize(source.flows(code, year, flow=flow)))
+                except Exception as exc:  # noqa: BLE001 - one bad request must not end the sweep
+                    failed.append((f"{iso}/{year}/{flow}", str(exc)[:80]))
+                    print(f"  [{n}/{jobs}] {iso} {year} {flow}: FAILED "
+                          f"{str(exc)[:60]}", flush=True)
+                    continue
+                if rels:
+                    relations.write(rels)
+                total += len(rels)
+                print(f"  [{n}/{jobs}] {iso} {year} {flow}: {h.stats.summary()}", flush=True)
+
+    print(f"\n{total:,} relations stored. Version: {relations.dataset_version()}")
+    if failed:
+        print(f"{len(failed)} requests failed:")
+        for what, why in failed[:10]:
+            print(f"  {what}: {why}")
+    return 0
+
+
 def cmd_curate(args: argparse.Namespace) -> int:
     """Build the indicator registry from a source catalog."""
     from .registry.promote import build_registry, review_queue
@@ -431,6 +494,16 @@ def main(argv: list[str] | None = None) -> int:
                      help="skip revision history; store only the current value")
     frd.add_argument("--offline", action="store_true", help="cache only, no network")
     frd.set_defaults(func=cmd_ingest_fred)
+
+    trd = sub.add_parser("ingest-trade", help="ingest bilateral trade from UN Comtrade")
+    trd.add_argument("--reporters", nargs="*", help="ISO-3 codes; default all countries")
+    trd.add_argument("--start", type=int, default=2022)
+    trd.add_argument("--end", type=int, default=2022)
+    trd.add_argument("--both-directions", action="store_true",
+                     help="ingest imports as well as exports (doubles requests)")
+    trd.add_argument("--limit", type=int, default=None)
+    trd.add_argument("--offline", action="store_true")
+    trd.set_defaults(func=cmd_ingest_trade)
 
     cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
     cur.add_argument("--offline", action="store_true", help="cache only, no network")
