@@ -17,6 +17,8 @@ from typing import NewType
 EntityId = NewType("EntityId", str)
 IndicatorId = NewType("IndicatorId", str)
 SourceId = NewType("SourceId", str)
+ConceptId = NewType("ConceptId", str)
+CommodityId = NewType("CommodityId", str)
 
 
 class Layer(Enum):
@@ -53,10 +55,22 @@ class Flag(Enum):
 
 
 class CurationTier(Enum):
-    """See ADR-0006. Only CURATED indicators are eligible for automated search."""
+    """How much an indicator's metadata can be trusted.
 
-    CURATED = "curated"
-    UNCURATED = "uncurated"
+    Three states, not two. The distinction between PROPOSED and VALIDATED is
+    the lesson of 22 auto-promoted indicators whose stored units contradicted
+    their own values: a tier that cannot tell "inferred" from "checked against
+    the data" cannot stop wrong metadata reaching automated search, which is
+    exactly where it silently disables dimensional analysis.
+
+    Only VALIDATED (and hand-curated) indicators are eligible for search.
+    See `docs/specs/master-schema.md` section 2.3.
+    """
+
+    UNCURATED = "uncurated"      # Source metadata only
+    PROPOSED = "proposed"        # Inferred, not checked against values
+    VALIDATED = "validated"      # Checked against the value distribution
+    CURATED = "curated"          # Hand-written; treated as validated
 
 
 class AggRule(Enum):
@@ -334,8 +348,13 @@ class Indicator:
 
     @property
     def searchable(self) -> bool:
-        """Whether this indicator may enter automated symbolic-regression search."""
-        return self.curation is CurationTier.CURATED
+        """Whether this indicator may enter automated symbolic-regression search.
+
+        PROPOSED is deliberately excluded: metadata that was inferred but never
+        checked against the data is exactly what put 22 mis-scaled indicators
+        into the searchable set.
+        """
+        return self.curation in {CurationTier.CURATED, CurationTier.VALIDATED}
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,3 +392,120 @@ class Entity:
         if self.valid_to and period.year > self.valid_to.year:
             return False
         return True
+
+
+# --- relations: the binary facts --------------------------------------
+# See `docs/specs/master-schema.md` section 2.1. An Observation is a unary
+# fact about one entity; a Relation is a binary fact about a pair. Trade,
+# capital flows, migration and supply chains are all relations, and none of
+# them could be stored until this type existed.
+
+
+class RelationKind(Enum):
+    """Edge types. See `docs/specs/knowledge-graph.md` section 3."""
+
+    TRADES_WITH = "trades_with"        # Exports from source to target
+    SUPPLIES = "supplies"              # Input share in a supply chain
+    INVESTS_IN = "invests_in"          # FDI or portfolio position
+    LENDS_TO = "lends_to"              # Cross-border claims
+    MIGRATES_TO = "migrates_to"        # Persons
+    REMITS_TO = "remits_to"            # Remittance flows
+    TRANSMITS_ENERGY = "transmits_energy"
+    SHARES_CURRENCY = "shares_currency"
+    MEMBER_OF = "member_of"
+
+
+@dataclass(frozen=True, slots=True)
+class Relation:
+    """A directed, time-scoped fact about a pair of entities.
+
+    `reported_by` is load-bearing, not bookkeeping. Bilateral trade is famously
+    asymmetric -- A's reported exports to B rarely match B's reported imports
+    from A, sometimes by tens of percent. Both directions are stored with the
+    reporting side recorded, and reconciliation is an explicit flagged
+    transformation. Silently averaging them would destroy a signal that is
+    itself informative: the discrepancy tracks smuggling, transfer pricing and
+    statistical capacity.
+    """
+
+    source: EntityId
+    target: EntityId
+    kind: RelationKind
+    period: Period
+    value: float
+    unit: Unit
+    provenance: Provenance
+    commodity: CommodityId | None = None
+    flags: frozenset[Flag] = frozenset()
+    released_at: date | None = None
+    reported_by: EntityId | None = None
+
+    def __post_init__(self) -> None:
+        if self.value != self.value:  # NaN
+            raise ValueError(
+                "Relation value must not be NaN; an absent flow is the absence "
+                "of a Relation, not a zero."
+            )
+        if self.source == self.target:
+            raise ValueError(
+                f"self-relation {self.source} -> {self.target}: an entity cannot "
+                f"trade with, lend to, or migrate to itself"
+            )
+
+    def knowable_at(self, when: date) -> bool:
+        """Whether this had been published by `when`. Fails closed, as
+        `Observation.knowable_at` does and for the same reason."""
+        return self.released_at is not None and self.released_at <= when
+
+    @property
+    def pair(self) -> tuple[EntityId, EntityId]:
+        return (self.source, self.target)
+
+
+# --- concepts: what is being measured ---------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Concept:
+    """What an indicator measures, independent of how.
+
+    NY.GDP.MKTP.CD, PWT.RGDPE and FRED.GDP all measure gross domestic product
+    with different methodologies and units. Without a concept linking them,
+    cross-source validation cannot run and a search treats three measures of
+    one thing as three independent variables -- which overstates what it found.
+
+    Deliberately coarse. This is not an ontology project: a few hundred
+    concepts covering what the framework actually analyses.
+    """
+
+    id: ConceptId
+    label: str
+    layer: Layer
+    dimension: str
+    definition: str = ""
+    broader: ConceptId | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("concept requires an id")
+
+
+@dataclass(frozen=True, slots=True)
+class CurationRecord:
+    """How an indicator earned its curation tier.
+
+    Recorded because "someone filled in the metadata" and "the metadata was
+    checked against the data" are different claims, and conflating them is
+    what let 22 mis-scaled indicators into automated search.
+    """
+
+    tier: CurationTier
+    method: str  # "hand", "proposed:name-parenthetical", "validated:distribution"
+    checks_passed: tuple[str, ...] = ()
+    checks_failed: tuple[str, ...] = ()
+    reviewed_by: str | None = None
+    note: str = ""
+
+    @property
+    def trustworthy(self) -> bool:
+        return self.tier in {CurationTier.CURATED, CurationTier.VALIDATED}

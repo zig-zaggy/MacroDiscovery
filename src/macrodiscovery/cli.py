@@ -288,6 +288,42 @@ def cmd_eda(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate(args: argparse.Namespace) -> int:
+    """Check curation metadata against the stored values."""
+    from .eda import load
+    from .registry.validate import validate_registry
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    reg_path = reg_dir / "indicators.json"
+    if not reg_path.exists():
+        print("No indicator registry. Run `macrodiscovery curate` first.")
+        return 1
+
+    registry = IndicatorRegistry.load(reg_path)
+    print(f"Loading store to check {len(registry):,} indicators ...", flush=True)
+    updated, report, records = validate_registry(registry, load(store))
+    print(report.summary())
+
+    failures = [(k, v) for k, v in records.items() if v.checks_failed]
+    if failures:
+        print(f"\n{len(failures)} indicators failed a check:")
+        for ident, rec in failures[: args.limit]:
+            print(f"  {ident:28} {','.join(rec.checks_failed):16} {rec.note[:60]}")
+        if len(failures) > args.limit:
+            print(f"  ... and {len(failures) - args.limit} more")
+
+    if args.write:
+        updated.save(reg_path)
+        print(f"\nRegistry updated: {len(updated.searchable()):,} searchable")
+    else:
+        print(
+            f"\nDry run. Would leave {len(updated.searchable()):,} searchable. "
+            f"Pass --write to apply."
+        )
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     root = Path(args.data)
     cache, store, reg_dir = _paths(root)
@@ -409,6 +445,11 @@ def main(argv: list[str] | None = None) -> int:
                      help="show only findings at this severity")
     eda.add_argument("--limit", type=int, default=25, help="findings shown per severity")
     eda.set_defaults(func=cmd_eda)
+
+    val = sub.add_parser("validate", help="check curation metadata against the data")
+    val.add_argument("--write", action="store_true", help="apply changes to the registry")
+    val.add_argument("--limit", type=int, default=25)
+    val.set_defaults(func=cmd_validate)
 
     st = sub.add_parser("status", help="what is stored")
     st.set_defaults(func=cmd_status)

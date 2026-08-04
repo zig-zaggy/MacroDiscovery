@@ -225,7 +225,8 @@ def check_ratio_scaling(
                 "ratio-scale-mismatch",
                 "high",
                 str(ind),
-                f"label says share of a whole but the MEDIAN is {row['median']:,.0f} "
+                f"label says share of a whole but the MEDIAN is "
+                f"{row['median']:,.0f} "
                 f"(max {row['max']:,.0f}); the stored unit is wrong, not the tail",
                 int(row["size"]),
             )
