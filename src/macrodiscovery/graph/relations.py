@@ -293,6 +293,11 @@ class RelationStore:
                 "source": src, "target": tgt, "low": lo, "high": hi,
                 "ratio": hi / lo if lo > 0 else float("inf"),
             })
+        if not rows:
+            # No pair has two reporters -- usually because only one flow
+            # direction was ingested. An empty frame with the right columns
+            # beats a KeyError from sorting nothing.
+            return pd.DataFrame(columns=["source", "target", "low", "high", "ratio"])
         return pd.DataFrame(rows).sort_values("ratio", ascending=False)
 
     def stats(self) -> dict[str, object]:

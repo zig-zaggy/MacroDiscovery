@@ -413,3 +413,14 @@ class TestReporterCodeResolution:
             (842, "USA", "USA", False),
         ])
         assert "EUR" not in src.reporter_codes()
+
+
+class TestDiscrepancyOnSingleDirection:
+    def test_returns_an_empty_frame_not_an_error(self, tmp_path: Path) -> None:
+        """With only one flow direction ingested no pair has two reporters.
+        That is a normal state, not a failure."""
+        store = RelationStore(tmp_path / "rel")
+        store.write([_rel("DEU", "FRA", 2015, 100.0, reported_by=EntityId("DEU"))])
+        out = store.reporting_discrepancy("trades_with", 2015)
+        assert out.empty
+        assert list(out.columns) == ["source", "target", "low", "high", "ratio"]
