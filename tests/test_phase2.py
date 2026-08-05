@@ -14,16 +14,14 @@ import pytest
 
 from macrodiscovery.modules.base import (
     CandidateRelationship,
-    Direction,
     Evidence,
     GraphSlice,
     Hypothesis,
     RunContext,
     RunProvenance,
     Scope,
-    Transform,
 )
-from macrodiscovery.modules.symbolic.backends import ExhaustiveBackend, SearchSpec, pareto_front
+from macrodiscovery.modules.symbolic.backends import SearchSpec, pareto_front
 from macrodiscovery.modules.symbolic.engine import EngineConfig, HypothesisEngine
 from macrodiscovery.modules.symbolic.expression import (
     Dim,
@@ -521,3 +519,109 @@ class TestCoefficientsSurviveValidation:
         assert naive.metric is not None and scaled.metric is not None
         assert naive.metric < 0 < scaled.metric
         assert scaled.metric > 0.99
+
+
+class TestGPLearnBackend:
+    """The pluggable-backend claim is only real if a second backend works
+    without downstream code knowing which one ran."""
+
+    def _backend(self):  # type: ignore[no-untyped-def]
+        from macrodiscovery.modules.symbolic.backends import get_backend
+
+        backend = get_backend("gplearn")
+        if not backend.available():
+            pytest.skip("gplearn not installed")
+        return backend
+
+    def test_recovers_a_planted_ratio(self) -> None:
+
+        rng = np.random.default_rng(0)
+        a, b = rng.uniform(10, 100, 300), rng.uniform(1, 10, 300)
+        front, evaluated = self._backend().search(
+            {"A": a, "B": b}, a / b, SearchSpec(max_complexity=10), seed=0
+        )
+        assert evaluated > 100  # a real search, not an enumeration
+        assert max(e.fit for e in front) > 0.99
+
+    def test_is_deterministic(self) -> None:
+        """Same slice, context and seed must give the same result, or
+        validation cannot tell a real effect from a lucky search."""
+
+        rng = np.random.default_rng(1)
+        a, b = rng.uniform(1, 50, 200), rng.uniform(1, 20, 200)
+        spec = SearchSpec(max_complexity=8)
+        first, _ = self._backend().search({"A": a, "B": b}, a * b, spec, seed=7)
+        second, _ = self._backend().search({"A": a, "B": b}, a * b, spec, seed=7)
+        assert [str(e.tree) for e in first] == [str(e.tree) for e in second]
+
+    def test_returns_backend_independent_trees(self) -> None:
+        """Downstream code must never see a gplearn object -- that is what
+        makes 'pluggable' true rather than aspirational."""
+
+        rng = np.random.default_rng(2)
+        a = rng.uniform(1, 50, 200)
+        front, _ = self._backend().search(
+            {"A": a}, a * 3, SearchSpec(max_complexity=6), seed=0
+        )
+        for expr in front:
+            assert isinstance(expr.tree, Node)
+            assert expr.tree.variables() <= {"A"}
+            expr.tree.evaluate({"A": a})  # our evaluator, not gplearn's
+
+    def test_honours_the_dimensional_filter(self) -> None:
+        """A backend that ignored dimensions would let incoherent forms past
+        the one filter that runs before fit."""
+
+        rng = np.random.default_rng(3)
+        money, ratio = rng.uniform(1, 100, 300), rng.uniform(0, 1, 300)
+        spec = SearchSpec(
+            max_complexity=8,
+            dimensions={"M": Dim.parse("currency"), "R": Dim.parse("ratio")},
+            target_dimension=Dim.parse("currency"),
+        )
+        front, _ = self._backend().search(
+            {"M": money, "R": ratio}, money * 2, spec, seed=0
+        )
+        for expr in front:
+            ok, why = is_dimensionally_valid(
+                expr.tree, spec.dimensions, spec.target_dimension
+            )
+            assert ok, f"incoherent form survived: {expr.tree} ({why})"
+
+    def test_reports_a_larger_search_than_enumeration(self) -> None:
+        """searched_alternatives sets the permutation bar, so a genetic search
+        must report its true scale rather than a token count."""
+        from macrodiscovery.modules.symbolic.backends import get_backend
+
+        rng = np.random.default_rng(4)
+        a, b = rng.uniform(1, 50, 200), rng.uniform(1, 20, 200)
+        spec = SearchSpec(max_complexity=8)
+        _, genetic = self._backend().search({"A": a, "B": b}, a / b, spec, seed=0)
+        _, enumerated = get_backend("exhaustive").search({"A": a, "B": b}, a / b, spec, seed=0)
+        assert genetic > enumerated * 5
+
+
+class TestAffineFit:
+    def test_handles_a_constant_prediction_without_warning(self) -> None:
+        """A genetic search produces near-constant programs in quantity; no
+        scaling makes a constant explain a varying target."""
+        from macrodiscovery.modules.symbolic.backends import _fit_affine
+
+        pred = np.full(100, 3.0)
+        y = np.linspace(0, 10, 100)
+        fitted, (slope, intercept) = _fit_affine(pred, y)
+        assert (slope, intercept) == (1.0, 0.0)
+        assert np.allclose(fitted, pred)
+
+    def test_recovers_scale_and_offset(self) -> None:
+        rng = np.random.default_rng(5)
+        pred = rng.uniform(1, 10, 200)
+        _, (slope, intercept) = _fit_affine_check(pred, 250.0 * pred + 3.0)
+        assert slope == pytest.approx(250.0, rel=1e-6)
+        assert intercept == pytest.approx(3.0, abs=1e-6)
+
+
+def _fit_affine_check(pred, y):  # type: ignore[no-untyped-def]
+    from macrodiscovery.modules.symbolic.backends import _fit_affine
+
+    return _fit_affine(pred, y)

@@ -7,10 +7,7 @@ series that has a fat tail, and without ever "correcting" real hyperinflation.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
-
 import pandas as pd
-import pytest
 
 from macrodiscovery.eda import (
     Finding,

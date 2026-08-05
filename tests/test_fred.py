@@ -7,7 +7,6 @@ revision history, and truncating a paginated response.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest

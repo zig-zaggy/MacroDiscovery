@@ -26,7 +26,9 @@ dependencies = [
 [project.optional-dependencies]
 # PySR pulls in Julia; kept optional so the core installs cleanly. See ADR-0003.
 pysr = ["pysr>=0.18"]
-gplearn = ["gplearn>=0.4"]
+# gplearn is 40kB on top of scikit-learn and does a real genetic search --
+# the practical default when PySR's Julia toolchain is unwanted.
+gplearn = ["gplearn>=0.4", "scikit-learn>=1.0"]
 dev = ["pytest>=8.0", "ruff>=0.5", "mypy>=1.10"]
 
 [project.scripts]

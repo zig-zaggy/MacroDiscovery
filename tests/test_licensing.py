@@ -117,7 +117,13 @@ class TestRestrictedExclusion:
 
         from macrodiscovery.graph.store import ObservationStore
         from macrodiscovery.types import (
-            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+            EntityId,
+            IndicatorId,
+            Observation,
+            Period,
+            Provenance,
+            SourceId,
+            Unit,
         )
 
         store = ObservationStore(tmp_path / "store")

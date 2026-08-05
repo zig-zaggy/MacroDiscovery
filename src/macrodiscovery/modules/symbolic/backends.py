@@ -71,12 +71,28 @@ class Expression:
 
 
 def _fit_affine(pred: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, tuple[float, float]]:
-    """Least-squares scale and offset for a structural form."""
+    """Least-squares scale and offset for a structural form.
+
+    Computed directly rather than through `polyfit`, which warns about
+    conditioning on the near-constant predictions a genetic search produces in
+    quantity. The closed form is exact for a degree-1 fit and has nothing to be
+    ill-conditioned about; a prediction with no spread simply returns the
+    identity, since no scaling makes a constant explain a varying target.
+    """
     mask = np.isfinite(pred) & np.isfinite(y)
-    if mask.sum() < 3 or float(np.std(pred[mask])) == 0.0:
+    if mask.sum() < 3:
         return pred, (1.0, 0.0)
-    a, b = np.polyfit(pred[mask], y[mask], 1)
-    return a * pred + b, (float(a), float(b))
+    p, t = pred[mask], y[mask]
+    p_mean, t_mean = float(p.mean()), float(t.mean())
+    centred = p - p_mean
+    variance = float(np.dot(centred, centred))
+    # Relative threshold: an absolute one would call a genuinely small-scale
+    # predictor degenerate.
+    if variance <= 1e-12 * max(1.0, p_mean * p_mean) * len(p):
+        return pred, (1.0, 0.0)
+    slope = float(np.dot(centred, t - t_mean) / variance)
+    intercept = t_mean - slope * p_mean
+    return slope * pred + intercept, (slope, intercept)
 
 
 class SymbolicRegressionBackend(Protocol):
@@ -301,7 +317,19 @@ def _parse_sympy(expr: object, variables: set[str]) -> Node | None:
 
 
 class GPLearnBackend:
-    """gplearn: pure Python, no Julia, weaker search. The CI-friendly fallback."""
+    """gplearn: genetic programming in pure Python, no Julia.
+
+    The practical middle ground. The exhaustive backend enumerates a tiny
+    grammar and cannot find anything it was not told to look for; PySR searches
+    properly but drags in a Julia toolchain. gplearn is 40kB on top of
+    scikit-learn and does a real evolutionary search.
+
+    One semantic caveat worth knowing: gplearn's division is *protected* --
+    it returns 1.0 where the denominator is near zero rather than NaN. A
+    candidate that divides by something vanishing therefore scores as though it
+    did not, which makes the dimensional filter and the gauntlet matter more
+    here than for the exhaustive backend.
+    """
 
     name = "gplearn"
 
@@ -319,9 +347,137 @@ class GPLearnBackend:
         spec: SearchSpec,
         seed: int,
     ) -> tuple[list[Expression], int]:
-        raise NotImplementedError(
-            "gplearn backend is planned; use 'exhaustive' or install PySR."
+        if not self.available():
+            raise RuntimeError(
+                "gplearn is not installed. `pip install gplearn` (pure Python, "
+                "no Julia), or use the exhaustive backend."
+            )
+        from gplearn.genetic import SymbolicRegressor
+
+        names = sorted(X)
+        matrix = np.column_stack([np.asarray(X[n], dtype=float) for n in names])
+        target = np.asarray(y, dtype=float)
+
+        mask = np.isfinite(matrix).all(axis=1) & np.isfinite(target)
+        if mask.sum() < 10:
+            return [], 0
+        matrix, target = matrix[mask], target[mask]
+
+        # gplearn's operator names differ from ours, and its protected division
+        # returns 1.0 rather than NaN where the denominator is near zero. That
+        # is a real semantic difference, recorded here rather than hidden: a
+        # candidate that divides by something vanishing scores as if it did
+        # not, so the dimensional and validation filters carry more weight for
+        # this backend than for the exhaustive one.
+        function_set = tuple(
+            _GPLEARN_OPS[op] for op in (*spec.binary_ops, *spec.unary_ops)
+            if op in _GPLEARN_OPS
         )
+
+        model = SymbolicRegressor(
+            population_size=max(200, spec.populations * 40),
+            generations=max(5, spec.iterations // 4),
+            function_set=function_set,
+            parsimony_coefficient=0.01,  # Penalise size: simplest adequate form.
+            random_state=seed,           # Determinism is a hard requirement.
+            n_jobs=1,                    # Parallel runs are not reproducible.
+            verbose=0,
+        )
+        model.fit(matrix, target)
+
+        # Collect the whole final population, not only the winner: the Pareto
+        # front is the output, and a slightly worse but far simpler expression
+        # is often the more interesting one.
+        seen: dict[str, Expression] = {}
+        evaluated = 0
+        for generation in getattr(model, "_programs", []):
+            for program in generation:
+                if program is None:
+                    continue
+                evaluated += 1
+                tree = _from_gplearn(program, names)
+                if tree is None or tree.complexity > spec.max_complexity:
+                    continue
+                if spec.dimensions:
+                    ok, _ = is_dimensionally_valid(
+                        tree, spec.dimensions, spec.target_dimension
+                    )
+                    if not ok:
+                        continue
+                key = str(tree)
+                if key in seen:
+                    continue
+                try:
+                    pred = tree.evaluate({n: matrix[:, i] for i, n in enumerate(names)})
+                except (KeyError, ValueError, FloatingPointError):
+                    continue
+                pred, coeffs = _fit_affine(pred, target)
+                score = r_squared(pred, target)
+                if np.isfinite(score):
+                    seen[key] = Expression(
+                        tree, score, tree.complexity, self.name, coefficients=coeffs
+                    )
+
+        return pareto_front(list(seen.values())), evaluated
+
+
+# gplearn operator names -> ours. Only those with an exact counterpart are
+# offered: gplearn's `inv`, `max` and `min` have no node in our grammar, and
+# translating them approximately would misreport what was actually fitted.
+_GPLEARN_OPS = {
+    "+": "add", "-": "sub", "*": "mul", "/": "div",
+    "sqrt": "sqrt", "log": "log", "abs": "abs", "neg": "neg",
+}
+_FROM_GPLEARN = {
+    "add": "+", "sub": "-", "mul": "*", "div": "/",
+    "sqrt": "sqrt", "log": "log", "abs": "abs", "neg": "neg",
+}
+
+
+def _from_gplearn(program: object, names: Sequence[str]) -> Node | None:
+    """Translate a gplearn program into our backend-independent tree.
+
+    gplearn stores a program as a prefix-order list of `_Function` objects and
+    integer variable indices (or float constants). Returning None on anything
+    unrecognised is deliberate: a silently mistranslated expression would be
+    worse than a dropped one, because it would be validated as something it is
+    not.
+    """
+    items = list(getattr(program, "program", []))
+    if not items:
+        return None
+
+    position = 0
+
+    def build() -> Node | None:
+        nonlocal position
+        if position >= len(items):
+            return None
+        item = items[position]
+        position += 1
+
+        if isinstance(item, int):
+            if not 0 <= item < len(names):
+                return None
+            return Node.var(names[item])
+        if isinstance(item, float):
+            return Node.const(item)
+
+        name = getattr(item, "name", None)
+        arity = getattr(item, "arity", None)
+        op = _FROM_GPLEARN.get(str(name))
+        if op is None or arity is None:
+            return None
+        children = [build() for _ in range(int(arity))]
+        if any(c is None for c in children):
+            return None
+        if int(arity) == 2:
+            return Node.binop(op, children[0], children[1])  # type: ignore[arg-type]
+        return Node.unop(op, children[0])  # type: ignore[arg-type]
+
+    tree = build()
+    # A partially-consumed program means the translation lost its place.
+    return tree if tree is not None and position == len(items) else None
 
 
 _BACKENDS: dict[str, SymbolicRegressionBackend] = {
@@ -334,7 +490,8 @@ _BACKENDS: dict[str, SymbolicRegressionBackend] = {
 def get_backend(name: str = "auto") -> SymbolicRegressionBackend:
     """Resolve a backend by name; 'auto' prefers PySR when it is installed."""
     if name == "auto":
-        for candidate in ("pysr", "exhaustive"):
+        # Best available, in order of search quality.
+        for candidate in ("pysr", "gplearn", "exhaustive"):
             backend = _BACKENDS[candidate]
             if backend.available():
                 return backend

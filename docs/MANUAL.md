@@ -281,12 +281,19 @@ There is deliberately **no aggregate score** — one number would be gamed by th
 
 **In-sample R² is a screening statistic.** It never appears as a headline. Evidence comes from the gauntlet.
 
-**The exhaustive backend is a toy.** It searched 144 candidates in the example above — single variables, ratios, products, one unary layer. Real discovery needs PySR:
+**The exhaustive backend is a toy.** It enumerates single variables, ratios, products and one unary layer — 51 candidates on the quickstart slice. It cannot find anything it was not told to look for.
 
-```powershell
-pip install -e ".[pysr]"    # pulls in Julia
-```
-then `backend="pysr"`.
+Three backends, in order of search quality:
+
+| Backend | Install | Notes |
+| --- | --- | --- |
+| `exhaustive` | none | Enumeration. Fast, deterministic, and the tests' reference |
+| `gplearn` | `pip install -e ".[gplearn]"` | Genetic programming, pure Python. ~945 candidates on the same slice |
+| `pysr` | `pip install -e ".[pysr]"` | Best search; pulls in a Julia toolchain |
+
+`backend="auto"` picks the best installed. Search size is not cosmetic — it propagates into `searched_alternatives` and raises the permutation-test bar, because a relationship chosen from a thousand candidates is a different epistemic object from one chosen from fifty.
+
+One caveat specific to gplearn: its division is *protected*, returning 1.0 where the denominator is near zero rather than NaN. A candidate dividing by something vanishing therefore scores as though it did not, which makes the dimensional filter and the gauntlet matter more for this backend than for the exhaustive one.
 
 **Levels vs differences changes the claim.** Most macro series trend, and two trending series correlate regardless of any relationship. A result on levels and the same result on growth rates are different statements; the transform is recorded in the evidence.
 

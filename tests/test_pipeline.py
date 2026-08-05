@@ -353,10 +353,15 @@ class TestWriteDurability:
 
     def test_write_is_atomic(self, tmp_path: Path) -> None:
         """No temporary files may survive a successful write."""
-        from datetime import UTC, datetime
 
         from macrodiscovery.types import (
-            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+            EntityId,
+            IndicatorId,
+            Observation,
+            Period,
+            Provenance,
+            SourceId,
+            Unit,
         )
 
         store = ObservationStore(tmp_path / "store")
@@ -381,10 +386,15 @@ class TestWriteDurability:
         """One damaged indicator must not take down every query -- but the
         skip must be loud, or an incomplete panel looks complete."""
         import warnings
-        from datetime import UTC, datetime
 
         from macrodiscovery.types import (
-            EntityId, IndicatorId, Observation, Period, Provenance, SourceId, Unit,
+            EntityId,
+            IndicatorId,
+            Observation,
+            Period,
+            Provenance,
+            SourceId,
+            Unit,
         )
 
         store = ObservationStore(tmp_path / "store")
