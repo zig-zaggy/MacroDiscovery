@@ -49,7 +49,7 @@ Two things worth knowing before you start:
 | | |
 | --- | --- |
 | Observations | 6.2M across 1,076 indicators, 219 entities, 1750–2026 |
-| Relations | 500K+ edges across 8 kinds: trade (both reporting sides), migrant stocks 1990–2024, remittances, distance/contiguity/language/colonial ties, memberships |
+| Relations | 667,643 edges across 8 kinds: 399K trade flows (both reporting sides, 2015–2022), 197K migrant stocks (1990–2024), remittances, distance/contiguity/language/colonial ties, memberships |
 | Searchable | 1,067 indicators that are curated, have data, **and** carry a verified unit |
 | Sources | World Bank, FRED, OWID (energy + CO₂), Penn World Table, Ember, Comtrade, UN DESA, KNOMAD, CEPII Gravity |
 
@@ -223,7 +223,7 @@ This computes ten metrics per country-year and writes them back as `NET.TRADE.*`
 
 Two caveats the code enforces so you don't have to remember them:
 
-- **Eigenvector centrality is NaN for 45 countries.** They have no outgoing edges (never ingested as reporters), so the eigenvector isn't unique. NaN is honest; zero would rank an unmeasured country alongside a genuinely peripheral one.
+- **A metric that cannot be computed is NaN, never zero.** With both trade directions ingested, all 209 countries now sit in the strongly-connected component and eigenvector centrality covers everyone — but on a partial graph (or a future edge kind) the rule stands: NaN is honest; zero would rank an unmeasured country alongside a genuinely peripheral one.
 - **Network metrics cannot predict trade flows.** `OUT_STRENGTH` *is* total exports, so "trade centrality explains export value" restates its own construction. The identity filter blocks it automatically.
 
 ## Discovery: the full loop
@@ -377,8 +377,10 @@ Three backends, in order of search quality:
 | Backend | Install | Notes |
 | --- | --- | --- |
 | `exhaustive` | none | Enumeration. Fast, deterministic, and the tests' reference |
-| `gplearn` | `pip install -e ".[gplearn]"` | Genetic programming, pure Python. ~945 candidates on the same slice |
-| `pysr` | `pip install -e ".[pysr]"` | Best search; pulls in a Julia toolchain |
+| `gplearn` | `pip install -e ".[gplearn]"` | Genetic programming, pure Python. ~1,000 candidates on the quickstart slice |
+| `pysr` | `pip install -e ".[pysr]"` | Best search by a wide margin: ~600,000 candidates on the same slice, and it found R²=0.34 where the others plateaued at 0.24. First import downloads and precompiles a Julia toolchain (several minutes, once); after that a search runs in seconds |
+
+On Windows, the Julia bridge needs its DLL directory registered before loading — Python ignores PATH for dependent DLLs — and the backend does this automatically. If `import pysr` ever aborts with `could not load library "libpcre2-8"`, that registration failed; the fix lives in `_register_julia_dlls` in `backends.py`.
 
 `backend="auto"` picks the best installed. Search size is not cosmetic — it propagates into `searched_alternatives` and raises the permutation-test bar, because a relationship chosen from a thousand candidates is a different epistemic object from one chosen from fifty.
 

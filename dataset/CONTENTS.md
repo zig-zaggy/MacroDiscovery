@@ -29,7 +29,7 @@ Alongside country-year observations, the relation store holds **directed, dated 
 
 | Kind | Rows | Source | What it is |
 | --- | ---: | --- | --- |
-| `trades_with` | ~360,000+ | [UN Comtrade](https://comtrade.un.org/) | Bilateral goods flows 2015–2022, both reporting sides kept (`reported_by` records which side said so) |
+| `trades_with` | 399,442 | [UN Comtrade](https://comtrade.un.org/) | Bilateral goods flows 2015–2022, both reporting sides kept (`reported_by` records which side said so); ~18,000 pairs per year have both accounts, and the gaps between them are data (HKG→CHN differs 44× — entrepôt accounting) |
 | `migrates_to` | 197,402 | [UN DESA IMS 2024](https://www.un.org/development/desa/pd/content/international-migrant-stock) | Migrant stocks by origin and destination, 1990–2024 (5-year steps), CC BY 3.0 IGO |
 | `remits_to` | 10,227 | [World Bank KNOMAD](https://www.knomad.org/) | Bilateral remittance estimates 2021, USD millions, CC BY 4.0 |
 | `distance` | 46,600+ | [CEPII Gravity](https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=8) | Great-circle km per pair (Etalab 2.0) |

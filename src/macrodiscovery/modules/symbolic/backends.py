@@ -207,6 +207,31 @@ def pareto_front(
 # --- optional real backends -------------------------------------------
 
 
+def _register_julia_dlls() -> None:
+    """Windows: make Julia's DLLs resolvable before juliacall loads.
+
+    Python 3.8+ calls SetDefaultDllDirectories, which EXCLUDES PATH from
+    dependent-DLL resolution -- so libjulia loads but its own dependencies
+    (libpcre2-8 first among them) do not, and the failure is a fatal abort
+    inside Julia's init, not a catchable ImportError. Registering the bin
+    directory via os.add_dll_directory is the sanctioned fix.
+    """
+    import os
+    import sys
+
+    if sys.platform != "win32":
+        return
+    try:
+        import juliapkg
+
+        bindir = os.path.dirname(juliapkg.executable())
+        if os.path.isdir(bindir):
+            os.add_dll_directory(bindir)
+    except Exception:
+        # No juliapkg or no Julia yet: pysr's own import will report it.
+        pass
+
+
 class PySRBackend:
     """PySR: the default for real work. Needs Julia, so it is an extra."""
 
@@ -214,6 +239,7 @@ class PySRBackend:
 
     def available(self) -> bool:
         try:
+            _register_julia_dlls()
             import pysr  # noqa: F401
         except Exception:
             return False
@@ -231,41 +257,101 @@ class PySRBackend:
                 "PySR is not installed. `pip install macrodiscovery[pysr]` "
                 "(pulls in Julia), or use the gplearn or exhaustive backend."
             )
+        import tempfile
+
         import pandas as pd
+
+        _register_julia_dlls()
         from pysr import PySRRegressor
 
-        frame = pd.DataFrame({k: np.asarray(v, dtype=float) for k, v in X.items()})
-        model = PySRRegressor(
-            niterations=spec.iterations,
-            populations=spec.populations,
-            maxsize=spec.max_complexity,
-            binary_operators=list(spec.binary_ops),
-            unary_operators=[o for o in spec.unary_ops if o != "sqrt"] or None,
-            deterministic=True,
-            parallelism="serial",  # Determinism is a hard requirement.
-            random_state=seed,
-            progress=False,
-            verbosity=0,
+        names = sorted(X)
+        # PySR only accepts identifier-shaped variable names, and indicator
+        # ids are full of dots (NE.EXP.GNFS.ZS). Search under safe tokens and
+        # translate back on the way out.
+        safe_to_real = {f"x{i}": n for i, n in enumerate(names)}
+        frame = pd.DataFrame(
+            {s: np.asarray(X[real], dtype=float) for s, real in safe_to_real.items()}
         )
-        model.fit(frame, np.asarray(y, dtype=float))
+        target = np.asarray(y, dtype=float)
+        mask = np.isfinite(frame.to_numpy()).all(axis=1) & np.isfinite(target)
+        if mask.sum() < 10:
+            return [], 0
+        frame, target = frame[mask], target[mask]
 
-        out: list[Expression] = []
-        for _, row in model.equations_.iterrows():
-            tree = _parse_sympy(row["sympy_format"], set(frame.columns))
-            if tree is None:
-                continue
-            out.append(
-                Expression(tree, float(row.get("score", 0.0)), int(row["complexity"]), self.name)
+        with tempfile.TemporaryDirectory(prefix="pysr-") as tmp:
+            model = PySRRegressor(
+                niterations=spec.iterations,
+                populations=spec.populations,
+                maxsize=spec.max_complexity,
+                binary_operators=list(spec.binary_ops),
+                unary_operators=list(spec.unary_ops) or None,
+                deterministic=True,
+                parallelism="serial",  # Determinism is a hard requirement.
+                random_state=seed,
+                progress=False,
+                verbosity=0,
+                # Hall-of-fame files go to a scratch dir, not the caller's cwd.
+                output_directory=tmp,
             )
+            model.fit(frame, target)
+            equations = model.equations_
+
+        env = {
+            real: frame[s].to_numpy(dtype=float)
+            for s, real in safe_to_real.items()
+        }
+        seen: dict[str, Expression] = {}
+        for _, row in equations.iterrows():
+            tree = _parse_sympy(row["sympy_format"], safe_to_real)
+            if tree is None:
+                # A silently mistranslated expression would be worse than a
+                # dropped one; None means the translator refused.
+                continue
+            if tree.complexity > spec.max_complexity:
+                continue
+            # The dimensional filter applies to every backend. PySR could in
+            # principle honour units natively, but until that is wired the
+            # post-filter keeps its output held to the same standard.
+            if spec.dimensions:
+                ok, _ = is_dimensionally_valid(
+                    tree, spec.dimensions, spec.target_dimension
+                )
+                if not ok:
+                    continue
+            key = str(tree)
+            if key in seen:
+                continue
+            try:
+                pred = tree.evaluate(env)
+            except (KeyError, ValueError, FloatingPointError):
+                continue
+            # Score as every other backend scores: refit affine, report R^2.
+            # PySR's own `score` column is its model-selection statistic, not
+            # a fit, and mixing the two would make backends incomparable.
+            pred, coeffs = _fit_affine(pred, target)
+            score = r_squared(pred, target)
+            if np.isfinite(score):
+                seen[key] = Expression(
+                    tree, score, tree.complexity, self.name, coefficients=coeffs
+                )
+
+        # PySR does not report an exact evaluation count; this is its own
+        # documented estimate of mutations per cycle. Deliberately generous --
+        # overstating the search size RAISES the permutation bar, which errs
+        # against the discovery rather than for it.
         evaluated = int(spec.iterations * spec.populations * 1000)
-        return pareto_front(out), evaluated
+        return pareto_front(list(seen.values())), evaluated
 
 
-def _parse_sympy(expr: object, variables: set[str]) -> Node | None:
+def _parse_sympy(
+    expr: object, variables: Mapping[str, str] | set[str]
+) -> Node | None:
     """Translate a sympy expression into our tree.
 
-    Returning None on anything unrecognised is deliberate: a silently
-    mistranslated expression would be worse than a dropped one.
+    `variables` maps the symbol names sympy uses to the real indicator ids
+    (a plain set means the two coincide). Returning None on anything
+    unrecognised is deliberate: a silently mistranslated expression would be
+    worse than a dropped one.
     """
     try:
         import sympy
@@ -273,10 +359,15 @@ def _parse_sympy(expr: object, variables: set[str]) -> Node | None:
         return None
     if expr is None:
         return None
+    rename = (
+        dict(variables) if isinstance(variables, Mapping)
+        else {v: v for v in variables}
+    )
 
     def walk(e: object) -> Node | None:
         if isinstance(e, sympy.Symbol):
-            return Node.var(str(e)) if str(e) in variables else None
+            real = rename.get(str(e))
+            return Node.var(real) if real is not None else None
         if isinstance(e, sympy.Number):
             return Node.const(float(e))
         if isinstance(e, sympy.Add):
@@ -295,12 +386,38 @@ def _parse_sympy(expr: object, variables: set[str]) -> Node | None:
             for p in parts[1:]:
                 acc = Node.binop("*", acc, p)  # type: ignore[arg-type]
             return acc
-        if isinstance(e, sympy.Pow) and e.args[1] == -1:
+        if isinstance(e, sympy.Pow):
             base = walk(e.args[0])
-            return Node.binop("/", Node.const(1.0), base) if base else None
+            if base is None:
+                return None
+            exponent = e.args[1]
+            # sympy writes division as x**-1 and sqrt as x**(1/2); small
+            # integer powers unroll into multiplication. Anything else --
+            # fractional, symbolic, large -- is refused rather than
+            # approximated.
+            if exponent == -1:
+                return Node.binop("/", Node.const(1.0), base)
+            if exponent == sympy.Rational(1, 2):
+                return Node.unop("sqrt", base)
+            if exponent == sympy.Rational(-1, 2):
+                return Node.binop("/", Node.const(1.0), Node.unop("sqrt", base))
+            if isinstance(exponent, sympy.Integer) and 2 <= int(exponent) <= 3:
+                acc = base
+                for _ in range(int(exponent) - 1):
+                    acc = Node.binop("*", acc, base)
+                return acc
+            if isinstance(exponent, sympy.Integer) and -3 <= int(exponent) <= -2:
+                acc = base
+                for _ in range(-int(exponent) - 1):
+                    acc = Node.binop("*", acc, base)
+                return Node.binop("/", Node.const(1.0), acc)
+            return None
         if isinstance(e, sympy.log):
             inner = walk(e.args[0])
             return Node.unop("log", inner) if inner else None
+        if isinstance(e, sympy.Abs):
+            inner = walk(e.args[0])
+            return Node.unop("abs", inner) if inner else None
         return None
 
     return walk(expr)

@@ -77,6 +77,9 @@ def _records():  # type: ignore[no-untyped-def]
             target=IndicatorId(spec["target"]),
             candidates=tuple(IndicatorId(c) for c in spec["candidates"]),
             lags=spec.get("lags", {}),
+            # Explicit, and matching the footnote: with PySR installed,
+            # "auto" would silently switch backends and the runtime story.
+            backend="exhaustive",
         ))
         result = engine.run(sl, RunContext(seed=0))
         for ev in result.evidence[:3]:

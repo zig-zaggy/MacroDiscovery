@@ -343,6 +343,41 @@ class TestGauntletRejectsNoise:
         assert r.detail["cutoff_year"] >= 2013  # forward split, not interleaved
 
 
+class TestSympyTranslation:
+    """The PySR bridge: sympy expressions -> backend-independent trees.
+
+    Refusal beats approximation throughout -- a silently mistranslated
+    expression would be VALIDATED as something it is not.
+    """
+
+    def _walk(self, text: str, variables: set[str]):  # type: ignore[no-untyped-def]
+        sympy = pytest.importorskip("sympy")
+        from macrodiscovery.modules.symbolic.backends import _parse_sympy
+
+        return _parse_sympy(sympy.sympify(text), variables)
+
+    def test_sqrt_arrives_as_a_power_and_translates(self) -> None:
+        tree = self._walk("sqrt(A)", {"A"})
+        assert tree is not None and "sqrt" in str(tree)
+
+    def test_division_via_negative_power(self) -> None:
+        tree = self._walk("A/B", {"A", "B"})
+        assert tree is not None
+        env = {"A": np.array([6.0]), "B": np.array([3.0])}
+        assert tree.evaluate(env)[0] == pytest.approx(2.0)
+
+    def test_small_integer_powers_unroll(self) -> None:
+        tree = self._walk("A**2", {"A"})
+        assert tree is not None
+        assert tree.evaluate({"A": np.array([3.0])})[0] == pytest.approx(9.0)
+
+    def test_unknown_symbols_are_refused_not_guessed(self) -> None:
+        assert self._walk("A + STRANGER", {"A"}) is None
+
+    def test_exotic_powers_are_refused(self) -> None:
+        assert self._walk("A**(2/3)", {"A"}) is None
+
+
 class TestGauntletHoldsOutHonestly:
     """Regression tests for coefficient leakage and the panel-blind null.
 
