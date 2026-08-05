@@ -406,6 +406,27 @@ macrodiscovery validate --write
 
 Every long step is resumable and cache-backed, so an interruption costs nothing and a re-run costs nothing for work already done.
 
+## Figures
+
+Seven publication-grade figures, each a standalone script in [`examples/figures/`](../examples/figures/), each with a dark mode:
+
+| Script | Shows |
+| --- | --- |
+| `pareto_front.py` | The accuracy/complexity front of a search — the simplest adequate form, not the best-fitting one |
+| `gauntlet_card.py` | One candidate's validation record as a small multiple |
+| `vintage_fan.py` | The same GDP quarter published again and again (revisions, rebasings truncated) |
+| `coverage_heatmap.py` | Yearly country coverage per indicator — the coverage collapse made visible |
+| `survivor_curve.py` | Attrition through the gauntlet's three fatal tests, from real searches |
+| `trade_network.py` | The world trade network: three communities, top flows |
+| `residual_scatter.py` | Predicted vs actual CO₂ — the residual structure is where the next variable hides |
+
+```powershell
+.venv\Scripts\python.exe examples\figures\build_all.py    # every figure, both modes
+.venv\Scripts\python.exe examples\figures\trade_network.py --mode dark   # just one
+```
+
+Output lands in `figures/` as SVG (editable — text stays text) and PNG. Edit a script to change one figure; edit `src/macrodiscovery/viz/theme.py` to restyle all of them. The palette is CVD-validated — if you change a categorical colour, re-run `scripts/validate_palette.py` rather than trusting your eye.
+
 ## Where to look in the code
 
 | Path | What lives there |
