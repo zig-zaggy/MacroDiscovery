@@ -51,6 +51,11 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+# Figure scripts and the quickstart silence warnings before importing pandas
+# and matplotlib, which is the point -- the filter has to be installed first.
+"examples/**" = ["E402"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true

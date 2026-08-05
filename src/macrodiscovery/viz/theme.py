@@ -103,7 +103,9 @@ class Typography:
     family: tuple[str, ...] = (
         "Inter", "Segoe UI", "Helvetica Neue", "Arial", "DejaVu Sans", "sans-serif",
     )
-    mono: tuple[str, ...] = ("SF Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", "monospace")
+    mono: tuple[str, ...] = (
+        "SF Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", "monospace",
+    )
     title: float = 13.0
     subtitle: float = 10.5
     label: float = 9.5
