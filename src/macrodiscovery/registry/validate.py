@@ -48,7 +48,7 @@ NON_NEGATIVE_DIMENSIONS = {"count", "count/person", "mass", "energy", "area", "t
 # absorbed more CO2 than the country emitted. A check that flagged those would
 # be reporting a real measurement as an error.
 _NET_FLOW = re.compile(
-    r"net|land[- ]use|including land|balance|change in|sink",
+    r"\bnet\b|land[- ]use|including land|\bbalance\b|change in|\bsink\b",
     re.I,
 )
 
@@ -58,6 +58,25 @@ class CheckOutcome:
     name: str
     passed: bool
     detail: str = ""
+
+
+def check_unit_declared(indicator: Indicator, values: pd.Series) -> CheckOutcome:
+    """VALIDATED requires a unit to have been validated.
+
+    Every other check returns an early pass when there is no unit to check
+    against, which opens a hole: demotion for a unit problem strips the unit,
+    the next validation pass finds nothing left to contradict, and the
+    indicator is quietly re-promoted carrying exactly the flaw it was demoted
+    for. This check makes "no unit" a finding rather than a free pass -- an
+    indicator without one stays PROPOSED until a curator supplies the unit.
+    """
+    if indicator.unit is None:
+        return CheckOutcome(
+            "unit_declared", False,
+            "no unit declared; the distribution checks have nothing to "
+            "contradict, so passing them is vacuous",
+        )
+    return CheckOutcome("unit_declared", True, str(indicator.unit))
 
 
 def check_range_plausible(indicator: Indicator, values: pd.Series) -> CheckOutcome:
@@ -154,7 +173,10 @@ def check_finite(indicator: Indicator, values: pd.Series) -> CheckOutcome:
     return CheckOutcome("finite", True, "all finite")
 
 
-CHECKS = (check_range_plausible, check_sign, check_variation, check_finite)
+CHECKS = (
+    check_unit_declared, check_range_plausible, check_sign,
+    check_variation, check_finite,
+)
 
 
 @dataclass
@@ -230,8 +252,6 @@ def validate_registry(
             note="; ".join(o.detail for o in outcomes if not o.passed)[:400],
         )
 
-        was_searchable = indicator.searchable
-
         # A failing check strips the unit whether or not the tier moved.
         # Metadata known to contradict its own data is worse than none: it
         # passes dimensional checks it never actually earned, and an indicator
@@ -244,7 +264,10 @@ def validate_registry(
             updated.add(replace(indicator, curation=tier))
 
         if tier is not indicator.curation:
-            if was_searchable and tier is CurationTier.PROPOSED:
+            # Any downward move is a demotion, whether or not the indicator
+            # was searchable before: "0 demoted" over a pass that moved 23
+            # tiers down would be a false report.
+            if tier is CurationTier.PROPOSED:
                 report.demoted += 1
             elif tier is CurationTier.VALIDATED:
                 report.validated += 1

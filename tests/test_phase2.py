@@ -343,6 +343,83 @@ class TestGauntletRejectsNoise:
         assert r.detail["cutoff_year"] >= 2013  # forward split, not interleaved
 
 
+class TestGauntletHoldsOutHonestly:
+    """Regression tests for coefficient leakage and the panel-blind null.
+
+    Every test that claims a holdout must refit the affine coefficients on the
+    training side only, and the permutation null must respect the panel's
+    dependence structure -- an i.i.d. shuffle of trending data produces a null
+    near zero that two unrelated random walks comfortably beat."""
+
+    def test_two_independent_random_walks_fail_permutation(self) -> None:
+        """The spurious-regression classic. Y and A are independent driftful
+        random walks per entity; both trend, so they correlate pooled. The
+        entity-relabel null keeps every series' trend while breaking the
+        pairing, so the observed fit is just another draw from the null and
+        must not pass."""
+        rng = np.random.default_rng(30)
+        n_ent, n_yr = 30, 20
+        y = np.concatenate(
+            [np.cumsum(1.0 + rng.normal(size=n_yr)) for _ in range(n_ent)]
+        )
+        a = np.concatenate(
+            [np.cumsum(1.0 + rng.normal(size=n_yr)) for _ in range(n_ent)]
+        )
+        panel = _panel({"Y": y, "A": a}, n_ent, n_yr)
+        r = permutation(Node.var("A"), panel, "Y", ["A"], n=200, seed=0, searched=1000)
+        assert r.detail["null_kind"] == "entity_relabel"
+        assert r.outcome is Outcome.FAILED
+
+    def test_a_real_relationship_survives_the_entity_null(self) -> None:
+        """The stricter null must not become a bar nothing clears: a genuine
+        cross-entity relationship still passes."""
+        rng = np.random.default_rng(31)
+        a = rng.normal(size=600)
+        panel = _panel({"Y": a * 3 + rng.normal(scale=0.1, size=600), "A": a}, 30, 20)
+        r = permutation(Node.var("A"), panel, "Y", ["A"], n=200, seed=0, searched=1000)
+        assert r.detail["null_kind"] == "entity_relabel"
+        assert r.outcome is Outcome.PASSED
+
+    def test_small_panels_fall_back_to_iid_and_say_so(self) -> None:
+        """Too few entities to relabel is recorded, not silent: the weaker
+        null is part of the result's meaning."""
+        rng = np.random.default_rng(32)
+        panel = _panel({"Y": rng.normal(size=100), "A": rng.normal(size=100)}, 5, 20)
+        r = permutation(Node.var("A"), panel, "Y", ["A"], n=100, seed=0)
+        assert r.detail["null_kind"] == "iid_shuffle_fallback"
+
+    def test_holdouts_record_the_refit_caveat(self) -> None:
+        """"Form selected in-sample" is the honest residual of refitting only
+        the coefficients; it must survive in the result, not just in prose."""
+        rng = np.random.default_rng(33)
+        a = rng.normal(size=600)
+        panel = _panel({"Y": 3 * a + rng.normal(scale=0.1, size=600), "A": a}, 30, 20)
+        c = out_of_country(Node.var("A"), panel, "Y", ["A"], seed=0)
+        t = out_of_time(Node.var("A"), panel, "Y", ["A"])
+        assert "refit" in str(c.detail["note"])
+        assert "refit" in str(t.detail["note"])
+
+    def test_out_of_time_refits_on_the_early_period_only(self) -> None:
+        """A relationship whose scale flips between the periods must not be
+        rescued by coefficients that saw the late years."""
+        rng = np.random.default_rng(34)
+        rows, idx = [], []
+        for i in range(30):
+            for yr in range(2000, 2020):
+                a = rng.uniform(1, 10)
+                # Positive early, negative late: refit-on-early scores the
+                # late period with the early sign and fails; full-panel
+                # coefficients would split the difference and hide it.
+                y = a * (4.0 if yr < 2014 else -4.0) + rng.normal(scale=0.2)
+                rows.append({"Y": y, "A": a})
+                idx.append((f"E{i:02d}", yr))
+        panel = pd.DataFrame(
+            rows, index=pd.MultiIndex.from_tuples(idx, names=["entity", "year"])
+        )
+        r = out_of_time(Node.var("A"), panel, "Y", ["A"])
+        assert r.outcome is Outcome.FAILED
+
+
 class TestValidationRecord:
     def _noise_record(self):  # type: ignore[no-untyped-def]
         rng = np.random.default_rng(20)

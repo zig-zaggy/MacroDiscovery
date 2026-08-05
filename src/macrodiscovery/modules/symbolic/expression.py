@@ -42,10 +42,22 @@ class Dim:
 
     @classmethod
     def parse(cls, text: str) -> Dim:
-        """Parse 'currency/person' or 'energy/time' into base powers."""
+        """Parse 'currency/person' or 'energy/time' into base powers.
+
+        'unknown' is deliberately NOT dimensionless. An indicator with no
+        verified unit used to parse to the empty dimension, which meant it
+        sailed through dimensional checks as if it were a ratio -- the exact
+        indicators whose units had been stripped for contradicting their own
+        data were the ones the filter could no longer see. Unknown is now a
+        sentinel base unit: it can multiply and divide (the result stays
+        unknown-tainted), but it can never be added to a real dimension, never
+        enter log/exp, and never silently match a target.
+        """
         text = (text or "").strip()
-        if not text or text in {"unknown", "dimensionless"}:
+        if not text or text == "dimensionless":
             return cls()
+        if text == "unknown":
+            return cls(frozenset({("unknown", 1.0)}))
         if text in {"ratio", "index"}:
             return cls()  # Dimensionless by construction.
         num, _, den = text.partition("/")
@@ -352,3 +364,28 @@ def r_squared(pred: np.ndarray, actual: np.ndarray) -> float:
     if ss_tot <= 0 or not math.isfinite(ss_res):
         return float("-inf")
     return 1.0 - ss_res / ss_tot
+
+
+def fit_affine(pred: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, tuple[float, float]]:
+    """Least-squares scale and offset for a structural form.
+
+    Shared by the backends (fitting during discovery) and the validation
+    gauntlet (REFITTING on training folds -- coefficients fitted on the full
+    panel must never be scored on data described as held out).
+
+    Closed form rather than polyfit: exact for degree 1, nothing to be
+    ill-conditioned about, and a prediction with no spread returns the
+    identity, since no scaling makes a constant explain a varying target.
+    """
+    mask = np.isfinite(pred) & np.isfinite(y)
+    if mask.sum() < 3:
+        return pred, (1.0, 0.0)
+    p, t = pred[mask], y[mask]
+    p_mean, t_mean = float(p.mean()), float(t.mean())
+    centred = p - p_mean
+    variance = float(np.dot(centred, centred))
+    if variance <= 1e-12 * max(1.0, p_mean * p_mean) * len(p):
+        return pred, (1.0, 0.0)
+    slope = float(np.dot(centred, t - t_mean) / variance)
+    intercept = t_mean - slope * p_mean
+    return slope * pred + intercept, (slope, intercept)

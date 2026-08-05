@@ -164,7 +164,16 @@ class HypothesisEngine(AnalyticalModule):
             result.failed = "no candidate variables survived identity filtering"
             return result
 
-        candidates = candidates[: cfg.max_candidates]
+        if len(candidates) > cfg.max_candidates:
+            # Truncation is part of the search's provenance: "best of what was
+            # searched" is a different claim when 40 candidates were offered
+            # and 8 were considered.
+            result.notes.append(
+                f"candidate list truncated from {len(candidates)} to "
+                f"{cfg.max_candidates} (max_candidates); variables dropped: "
+                f"{', '.join(candidates[cfg.max_candidates:])}"
+            )
+            candidates = candidates[: cfg.max_candidates]
 
         frame = apply_transform(data.panel[[target, *candidates]], cfg.transform)
         frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
@@ -204,7 +213,9 @@ class HypothesisEngine(AnalyticalModule):
             if expr.fit <= 0:
                 continue
             result.evidence.append(
-                self._to_evidence(expr, data, frame, evaluated, backend.name)
+                self._to_evidence(
+                    expr, data, frame, evaluated, backend.name, context.seed
+                )
             )
 
         result.seconds = time.monotonic() - started
@@ -224,6 +235,7 @@ class HypothesisEngine(AnalyticalModule):
         frame: pd.DataFrame,
         evaluated: int,
         backend: str,
+        seed: int,
     ) -> Evidence:
         cfg = self.config
         used = sorted(expr.tree.variables())
@@ -282,7 +294,7 @@ class HypothesisEngine(AnalyticalModule):
                 module=self.name,
                 module_version=self.version,
                 dataset_version=data.dataset_version,
-                seed=0,
+                seed=seed,
                 backend=backend,
             ),
         )

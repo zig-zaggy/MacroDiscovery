@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 from ..modules.base import CandidateRelationship, Evidence, GraphSlice, Hypothesis
-from ..modules.symbolic.expression import Node, r_squared
+from ..modules.symbolic.expression import Node, fit_affine, r_squared
 
 
 class Outcome(Enum):
@@ -184,6 +184,46 @@ def _score(
     return r_squared(pred, frame[target].to_numpy(dtype=float))
 
 
+def _raw_predict(tree: Node, frame: pd.DataFrame, variables: Sequence[str]) -> np.ndarray:
+    """The structural prediction, before any affine coefficients."""
+    env = {v: frame[v].to_numpy(dtype=float) for v in variables if v in frame}
+    return tree.evaluate(env)
+
+
+def _refit_score(
+    tree: Node,
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    target: str,
+    variables: Sequence[str],
+) -> float:
+    """Fit the affine coefficients on `train` only, score on `test`.
+
+    This is the difference between a holdout and a subset. Discovery fits the
+    scale and offset on the full panel; scoring those same coefficients on a
+    block of that panel is within-sample block scoring wearing a holdout's
+    name. Refitting on the complement is what makes "held out" true -- with
+    the honest residual that the FORM was still selected in-sample, which only
+    re-running discovery per fold would remove.
+    """
+    if train.empty or test.empty:
+        return float("-inf")
+    try:
+        train_pred = _raw_predict(tree, train, variables)
+        test_pred = _raw_predict(tree, test, variables)
+    except (KeyError, ValueError):
+        return float("-inf")
+    _, (slope, intercept) = fit_affine(train_pred, train[target].to_numpy(dtype=float))
+    return r_squared(
+        slope * test_pred + intercept, test[target].to_numpy(dtype=float)
+    )
+
+
+# The residual limitation every generalisation test carries. Recorded in each
+# TestResult rather than in prose, so it survives a screenshot.
+_FORM_CAVEAT = "form selected in-sample; affine coefficients refit on train only"
+
+
 def _blocks(entities: Sequence[str], k: int, seed: int) -> list[list[str]]:
     """Split entities into k blocks.
 
@@ -202,25 +242,36 @@ def _blocks(entities: Sequence[str], k: int, seed: int) -> list[list[str]]:
 
 def out_of_country(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
-    *, coefficients: tuple[float, float] = (1.0, 0.0),
-    seed: int = 0, blocks: int = 4, threshold: float = 0.0,
+    *, seed: int = 0, blocks: int = 4, threshold: float = 0.05,
 ) -> TestResult:
     """Fit on some countries, test on countries never seen.
 
     Reported per block and never averaged: a relationship holding across
     advanced economies and failing across developing ones has told you
     something specific, and a mean would hide it.
+
+    The threshold is 0.05, not 0.0: refitting on the training side means a
+    relationship true for a quarter of countries and noise for the rest still
+    ekes out a technically-positive held-out R^2. Explaining under 5% of
+    held-out variance is generalisation in name only.
     """
     entities = sorted(set(panel.index.get_level_values("entity")))
     if len(entities) < blocks * 2:
         return TestResult("out_of_country", Outcome.INCONCLUSIVE, None, None,
                           f"only {len(entities)} entities; need at least {blocks*2}")
     scores: dict[str, float] = {}
+    entity_level = panel.index.get_level_values("entity")
     for i, held in enumerate(_blocks(entities, blocks, seed)):
         if not held:
             continue
-        mask = panel.index.get_level_values("entity").isin(held)
-        scores[f"block_{i}"] = _score(tree, panel[mask], target, variables, coefficients)
+        mask = entity_level.isin(held)
+        # Coefficients are refit on the countries NOT in this block. The
+        # discovery-time coefficients saw every country, so scoring them on a
+        # block of the same data was within-sample scoring wearing a
+        # holdout's name.
+        scores[f"block_{i}"] = _refit_score(
+            tree, panel[~mask], panel[mask], target, variables
+        )
     finite = [s for s in scores.values() if np.isfinite(s)]
     if not finite:
         return TestResult("out_of_country", Outcome.INCONCLUSIVE, None, None,
@@ -230,14 +281,14 @@ def out_of_country(
     return TestResult(
         "out_of_country", outcome, worst, threshold,
         f"worst held-out block R2={worst:.3f} across {len(finite)} blocks",
-        {"per_block": scores},
+        {"per_block": scores, "note": _FORM_CAVEAT},
     )
 
 
 def out_of_time(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
     *, coefficients: tuple[float, float] = (1.0, 0.0),
-    split_fraction: float = 0.7, threshold: float = 0.0,
+    split_fraction: float = 0.7, threshold: float = 0.05,
 ) -> TestResult:
     """Fit early, test late. Always forward, never random year holdout.
 
@@ -251,7 +302,10 @@ def out_of_time(
     cut = years[int(len(years) * split_fraction)]
     late = panel[panel.index.get_level_values("year") >= cut]
     early = panel[panel.index.get_level_values("year") < cut]
-    s_late = _score(tree, late, target, variables, coefficients)
+    # Coefficients are refit on the early period only: the late period is
+    # genuinely unseen, as a forecaster's would be. The early score is
+    # in-sample by construction and reported as context, not evidence.
+    s_late = _refit_score(tree, early, late, target, variables)
     s_early = _score(tree, early, target, variables, coefficients)
     if not np.isfinite(s_late):
         return TestResult("out_of_time", Outcome.INCONCLUSIVE, None, None,
@@ -260,16 +314,15 @@ def out_of_time(
     return TestResult(
         "out_of_time", outcome, s_late, s_early,
         f"R2={s_late:.3f} on {cut}+ (vs {s_early:.3f} before)",
-        {"cutoff_year": int(cut)},
+        {"cutoff_year": int(cut), "note": _FORM_CAVEAT},
     )
 
 
 def permutation(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
-    *, coefficients: tuple[float, float] = (1.0, 0.0),
-    n: int = 200, seed: int = 0, searched: int = 1,
+    *, n: int = 200, seed: int = 0, searched: int = 1,
 ) -> TestResult:
-    """Shuffle the target and re-score, many times.
+    """Break the X-y pairing and re-score, many times.
 
     This gives an empirical null for "best fit achievable on data with this
     dependence structure", which is the correct benchmark and typically far
@@ -279,21 +332,49 @@ def permutation(
     The null is inflated by the search size: a candidate chosen as the best of
     N is compared against the best of N draws from the null, not a single one.
     """
-    observed = _score(tree, panel, target, variables, coefficients)
-    if not np.isfinite(observed):
-        return TestResult("permutation", Outcome.INCONCLUSIVE, None, None,
-                          "candidate could not be scored on the full panel")
     rng = np.random.default_rng(seed)
     y = panel[target].to_numpy(dtype=float)
     try:
-        pred = _evaluate(tree, panel, variables, coefficients)
+        raw = _raw_predict(tree, panel, variables)
     except (KeyError, ValueError):
         return TestResult("permutation", Outcome.INCONCLUSIVE, None, None,
                           "candidate could not be evaluated")
 
+    # Observed and null get identical treatment: affine coefficients are fit
+    # to whichever target is being scored. Fitting them to the real target and
+    # reusing them for the null would handicap the null.
+    fitted, _ = fit_affine(raw, y)
+    observed = r_squared(fitted, y)
+    if not np.isfinite(observed):
+        return TestResult("permutation", Outcome.INCONCLUSIVE, None, None,
+                          "candidate could not be scored on the full panel")
+
+    # The null permutes ENTITY LABELS, not individual rows. An i.i.d. shuffle
+    # destroys each country's autocorrelation, so for trending panels it
+    # produces a null near zero that almost anything beats -- two independent
+    # random walks would pass it. Reassigning whole country series keeps every
+    # series' internal structure intact while breaking the pairing with X,
+    # which is the question actually being asked.
+    entities = panel.index.get_level_values("entity")
+    entity_names = sorted(set(entities))
+    y_wide = pd.Series(y, index=panel.index).unstack(level="entity")
+    raw_wide = pd.Series(raw, index=panel.index).unstack(level="entity")
+    entity_mode = len(entity_names) >= 10 and len(y_wide) >= 3
+
     null = np.empty(n, dtype=float)
-    for i in range(n):
-        null[i] = r_squared(pred, rng.permutation(y))
+    if entity_mode:
+        raw_flat = raw_wide.to_numpy().ravel()
+        y_mat = y_wide.to_numpy()
+        columns = np.arange(y_mat.shape[1])
+        for i in range(n):
+            y_flat = y_mat[:, rng.permutation(columns)].ravel()
+            refit, _ = fit_affine(raw_flat, y_flat)
+            null[i] = r_squared(refit, y_flat)
+    else:
+        for i in range(n):
+            shuffled = rng.permutation(y)
+            refit, _ = fit_affine(raw, shuffled)
+            null[i] = r_squared(refit, shuffled)
     null = null[np.isfinite(null)]
     if null.size < 10:
         return TestResult("permutation", Outcome.INCONCLUSIVE, None, None,
@@ -311,7 +392,12 @@ def permutation(
         "permutation", outcome, observed, critical,
         f"R2={observed:.3f} vs search-adjusted null {critical:.3f} "
         f"(raw p={p_raw:.3f}, {effective:,} candidates searched)",
-        {"n_permutations": int(null.size), "raw_p": p_raw, "null_median": float(np.median(null))},
+        {
+            "n_permutations": int(null.size),
+            "raw_p": p_raw,
+            "null_median": float(np.median(null)),
+            "null_kind": "entity_relabel" if entity_mode else "iid_shuffle_fallback",
+        },
     )
 
 
@@ -340,8 +426,8 @@ def benchmark(
         x = panel[v].to_numpy(dtype=float)
         m = np.isfinite(x) & np.isfinite(y)
         if m.sum() > 10 and np.std(x[m]) > 0:
-            slope, intercept = np.polyfit(x[m], y[m], 1)
-            baselines[f"linear_{v}"] = r_squared(slope * x[m] + intercept, y[m])
+            fitted_line, _ = fit_affine(x[m], y[m])
+            baselines[f"linear_{v}"] = r_squared(fitted_line, y[m])
 
     best_name = max(baselines, key=lambda k: baselines[k])
     best = baselines[best_name]
@@ -355,8 +441,7 @@ def benchmark(
 
 def bootstrap_stability(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
-    *, coefficients: tuple[float, float] = (1.0, 0.0),
-    n: int = 50, seed: int = 0, threshold: float = 0.0,
+    *, n: int = 50, seed: int = 0, threshold: float = 0.0,
 ) -> TestResult:
     """Resample entities and re-score the recovered form.
 
@@ -370,11 +455,22 @@ def bootstrap_stability(
         return TestResult("bootstrap", Outcome.INCONCLUSIVE, None, None,
                           f"only {len(entities)} entities to resample")
     rng = np.random.default_rng(seed)
+    entity_level = panel.index.get_level_values("entity")
     scores = []
     for _ in range(n):
         drawn = rng.choice(entities, size=len(entities), replace=True)
-        mask = panel.index.get_level_values("entity").isin(set(drawn))
-        s = _score(tree, panel[mask], target, variables, coefficients)
+        frame = panel[entity_level.isin(set(drawn))]
+        if frame.empty:
+            continue
+        # Coefficients are refit on each resample, so the statistic measures
+        # the stability of both the fit and the coefficients under resampling
+        # rather than how one full-sample fit degrades on subsets.
+        try:
+            raw = _raw_predict(tree, frame, variables)
+        except (KeyError, ValueError):
+            continue
+        refit, _ = fit_affine(raw, frame[target].to_numpy(dtype=float))
+        s = r_squared(refit, frame[target].to_numpy(dtype=float))
         if np.isfinite(s):
             scores.append(s)
     if len(scores) < 10:
@@ -387,7 +483,7 @@ def bootstrap_stability(
         "bootstrap", outcome, low, threshold,
         f"5th-percentile R2={low:.3f} over {len(scores)} entity resamples",
         {"median": float(np.median(arr)), "n": len(scores),
-         "limitation": "re-scores the fitted form; does not re-run discovery"},
+         "limitation": "refits coefficients per resample; does not re-run discovery"},
     )
 
 
@@ -437,11 +533,11 @@ def run_gauntlet(
     usable = panel[[target, *variables]].replace([np.inf, -np.inf], np.nan).dropna()
 
     record.results["permutation"] = permutation(
-        tree, usable, target, variables, coefficients=coeffs, n=permutations, seed=seed,
+        tree, usable, target, variables, n=permutations, seed=seed,
         searched=max(1, candidate.searched_alternatives),
     )
     record.results["out_of_country"] = out_of_country(
-        tree, usable, target, variables, coefficients=coeffs, seed=seed
+        tree, usable, target, variables, seed=seed
     )
     record.results["out_of_time"] = out_of_time(
         tree, usable, target, variables, coefficients=coeffs
@@ -450,7 +546,7 @@ def run_gauntlet(
         tree, usable, target, variables, coefficients=coeffs
     )
     record.results["bootstrap"] = bootstrap_stability(
-        tree, usable, target, variables, coefficients=coeffs, seed=seed
+        tree, usable, target, variables, seed=seed
     )
 
     # Tests specified but not yet implemented are recorded as skipped rather

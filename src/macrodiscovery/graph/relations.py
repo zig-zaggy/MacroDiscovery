@@ -265,7 +265,13 @@ class RelationStore:
             df = df[df["commodity"].isna()]  # totals only, never summing across detail
 
         if reconcile == "reporter":
-            grouped = df.groupby(["source", "target"])["value"].last()
+            # When both sides report the same flow, prefer the figure the
+            # SOURCE reported -- the exporter's own account of its export.
+            # A bare .last() made the choice by partition read order, which
+            # is arbitrary and unstable across re-ingests.
+            own = (df["reported_by"] == df["source"]).fillna(False)
+            ordered = df.assign(_own=own).sort_values("_own", kind="stable")
+            grouped = ordered.groupby(["source", "target"])["value"].last()
         elif reconcile == "max":
             grouped = df.groupby(["source", "target"])["value"].max()
         elif reconcile == "mean":

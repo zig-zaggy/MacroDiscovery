@@ -28,22 +28,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from ..types import Frequency, Layer, SourceId
+from ..types import Layer, SourceId
 from .base import DataSource, SeriesDescriptor
 from .cache import CachedResponse
 
 FRED = SourceId("fred")
-
-# Frequency codes FRED reports, mapped to ours.
-_FREQ = {
-    "D": Frequency.DAILY,
-    "W": Frequency.WEEKLY,
-    "BW": Frequency.WEEKLY,
-    "M": Frequency.MONTHLY,
-    "Q": Frequency.QUARTERLY,
-    "SA": Frequency.QUARTERLY,
-    "A": Frequency.ANNUAL,
-}
 
 
 class MissingAPIKey(RuntimeError):
@@ -267,12 +256,6 @@ class FredSource(DataSource):
             offset += len(rows)
             if not rows or offset >= total:
                 return
-
-    def frequency_of(self, meta: FredSeriesMeta | None) -> Frequency:
-        if meta is None:
-            return Frequency.ANNUAL
-        return _FREQ.get(meta.frequency_short.strip().upper(), Frequency.ANNUAL)
-
 
 def parse_fred_date(text: str) -> date | None:
     try:

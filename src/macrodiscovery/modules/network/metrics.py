@@ -138,8 +138,12 @@ def compute_metrics(graph: nx.DiGraph) -> pd.DataFrame:
         in_edges = [d["weight"] for _, _, d in graph.in_edges(n, data=True)]
         out[n]["out_strength"] = float(sum(out_edges)) if out_edges else float("nan")
         out[n]["in_strength"] = float(sum(in_edges)) if in_edges else float("nan")
-        out[n]["out_degree"] = float(graph.out_degree(n))
-        out[n]["in_degree"] = float(graph.in_degree(n))
+        # NaN, not zero, for the same reason as strength: a country with no
+        # out-edges here was never ingested as a reporter. "We did not measure
+        # its exports" and "it exports to nobody" are different claims, and a
+        # zero would smuggle in the second.
+        out[n]["out_degree"] = float(len(out_edges)) if out_edges else float("nan")
+        out[n]["in_degree"] = float(len(in_edges)) if in_edges else float("nan")
         out[n]["export_concentration"] = _herfindahl(out_edges)
         out[n]["import_concentration"] = _herfindahl(in_edges)
 

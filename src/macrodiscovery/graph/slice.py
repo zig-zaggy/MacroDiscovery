@@ -71,7 +71,10 @@ def build_slice(
     # A vintage source stores every revision. For analysis take the latest
     # published value per cell; point-in-time work uses as_of_panel instead.
     before = len(df)
-    df = df.sort_values("released_at").drop_duplicates(
+    # na_position="first" so a row with no release date loses to any dated
+    # revision: NaN sorts last by default, which would let an undated row
+    # shadow a real vintage.
+    df = df.sort_values("released_at", na_position="first").drop_duplicates(
         subset=["entity", "indicator", "year", "frequency"], keep="last"
     )
     if before != len(df):

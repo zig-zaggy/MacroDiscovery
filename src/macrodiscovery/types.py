@@ -353,8 +353,17 @@ class Indicator:
         PROPOSED is deliberately excluded: metadata that was inferred but never
         checked against the data is exactly what put 22 mis-scaled indicators
         into the searchable set.
+
+        A declared unit is also required, independent of tier. Without one the
+        dimensional-analysis filter has nothing to check, and an indicator that
+        LOST its unit (demoted for a unit problem, then re-validated with the
+        offending metadata stripped) would otherwise re-enter the search with
+        exactly the flaw it was demoted for -- now invisible.
         """
-        return self.curation in {CurationTier.CURATED, CurationTier.VALIDATED}
+        return (
+            self.curation in {CurationTier.CURATED, CurationTier.VALIDATED}
+            and self.unit is not None
+        )
 
 
 @dataclass(frozen=True, slots=True)

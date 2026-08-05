@@ -26,7 +26,7 @@ from typing import Protocol
 
 import numpy as np
 
-from .expression import Dim, Node, is_dimensionally_valid, r_squared
+from .expression import Dim, Node, fit_affine, is_dimensionally_valid, r_squared
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,29 +70,9 @@ class Expression:
         return f"{body}  [R2={self.fit:.4f}, complexity={self.complexity}]"
 
 
-def _fit_affine(pred: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, tuple[float, float]]:
-    """Least-squares scale and offset for a structural form.
-
-    Computed directly rather than through `polyfit`, which warns about
-    conditioning on the near-constant predictions a genetic search produces in
-    quantity. The closed form is exact for a degree-1 fit and has nothing to be
-    ill-conditioned about; a prediction with no spread simply returns the
-    identity, since no scaling makes a constant explain a varying target.
-    """
-    mask = np.isfinite(pred) & np.isfinite(y)
-    if mask.sum() < 3:
-        return pred, (1.0, 0.0)
-    p, t = pred[mask], y[mask]
-    p_mean, t_mean = float(p.mean()), float(t.mean())
-    centred = p - p_mean
-    variance = float(np.dot(centred, centred))
-    # Relative threshold: an absolute one would call a genuinely small-scale
-    # predictor degenerate.
-    if variance <= 1e-12 * max(1.0, p_mean * p_mean) * len(p):
-        return pred, (1.0, 0.0)
-    slope = float(np.dot(centred, t - t_mean) / variance)
-    intercept = t_mean - slope * p_mean
-    return slope * pred + intercept, (slope, intercept)
+# Shared with the gauntlet, which must REFIT on training folds; the private
+# name is kept as an alias so existing imports keep working.
+_fit_affine = fit_affine
 
 
 class SymbolicRegressionBackend(Protocol):

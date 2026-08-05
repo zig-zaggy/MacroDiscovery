@@ -291,6 +291,62 @@ class TestNetFlowsMayBeNegative:
         assert not check_sign(ind, pd.Series([100.0, -5.0])).passed
 
 
+class TestUnitDeclaredGate:
+    """The vicious circle this gate closes: demotion for a unit problem strips
+    the unit, and a unit-less indicator then passes every distribution check
+    vacuously -- there is nothing left to contradict. 23 indicators re-entered
+    the searchable set that way, each carrying exactly the flaw it was demoted
+    for, now invisible."""
+
+    def test_a_unitless_indicator_cannot_be_validated(self) -> None:
+        ind = _ind("STRIPPED", "Access to electricity (% of population)", None,
+                   CurationTier.PROPOSED)
+        values = pd.Series([float(v) for v in range(1, 60)])
+        tier, outcomes = validate_indicator(ind, values, entities=40)
+        assert tier is CurationTier.PROPOSED
+        assert any(o.name == "unit_declared" and not o.passed for o in outcomes)
+
+    def test_a_unitless_validated_indicator_is_demoted(self) -> None:
+        """The healing pass: indicators already sitting at VALIDATED with no
+        unit must come back down when validation re-runs."""
+        reg = IndicatorRegistry([
+            _ind("HOLE", "Access to electricity (% of population)", None,
+                 CurationTier.VALIDATED)
+        ])
+        df = pd.DataFrame({
+            "indicator": ["HOLE"] * 60,
+            "entity": [f"E{i%40:02d}" for i in range(60)],
+            "value": [float(i) for i in range(60)],
+        })
+        updated, _, records = validate_registry(reg, df)
+        entry = updated.get("HOLE")
+        assert entry is not None
+        assert entry.curation is CurationTier.PROPOSED
+        assert "unit_declared" in records["HOLE"].checks_failed
+
+    def test_searchable_requires_a_unit_independent_of_tier(self) -> None:
+        """Belt to the gate's braces: even if a unit-less indicator somehow
+        reaches VALIDATED, the search must not accept it -- the dimensional
+        filter would have nothing to check."""
+        assert not _ind("X", "X", None, CurationTier.VALIDATED).searchable
+
+
+class TestNetFlowWordBoundaries:
+    """The exemption is for the word "net", not the letters. Without
+    boundaries the pattern was mangled to match nothing at all, and with naive
+    substring matching it would exempt the Internet."""
+
+    def test_internet_is_not_a_net_flow(self) -> None:
+        ind = _ind("IT.NET.USER", "Individuals using the Internet, total",
+                   Unit("count"), CurationTier.PROPOSED)
+        assert not check_sign(ind, pd.Series([100.0, -5.0])).passed
+
+    def test_net_as_a_word_is_exempt(self) -> None:
+        ind = _ind("CO2.NET", "Net CO2 emissions (Mt)",
+                   Unit("mass"), CurationTier.PROPOSED)
+        assert check_sign(ind, pd.Series([100.0, -84.5])).passed
+
+
 class TestComtradeHarmonization:
     """Comtrade is the first source producing edges rather than observations."""
 
