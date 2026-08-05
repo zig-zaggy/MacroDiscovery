@@ -124,6 +124,15 @@ LICENSES: dict[SourceId, SourceLicense] = {
         redistribution=Redistribution.PERMITTED,
         attribution="Penn World Table 10.01, Feenstra, Inklaar & Timmer (2015), CC BY 4.0",
     ),
+    SourceId("curated_memberships"): SourceLicense(
+        source=SourceId("curated_memberships"),
+        name="Public record (hand-curated)",
+        url="",
+        redistribution=Redistribution.PERMITTED,
+        attribution="MacroDiscovery curated institutional memberships",
+        note="Accession and exit dates are public record, verified against "
+        "the organisations' own published lists; the compilation is ours.",
+    ),
 }
 
 

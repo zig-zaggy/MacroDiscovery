@@ -354,6 +354,83 @@ def cmd_network(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_spatial(args: argparse.Namespace) -> int:
+    """Derive trade-weighted partner indicators (spatial lags)."""
+    from .graph.relations import RelationStore
+    from .modules.network.spatial import compute_spatial_lags
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    relations = RelationStore(root / "relations")
+
+    print("Computing trade-weighted partner indicators ...", flush=True)
+    observations, indicators = compute_spatial_lags(
+        relations, store,
+        reconcile=args.reconcile, start=args.start, end=args.end,
+    )
+    if not observations:
+        print("Nothing derived: need trade relations and partner-side data.")
+        return 1
+
+    by_ind: dict[str, int] = {}
+    for o in observations:
+        by_ind[str(o.indicator)] = by_ind.get(str(o.indicator), 0) + 1
+    for ident, n in sorted(by_ind.items()):
+        print(f"  {ident:32} {n:,} observations")
+
+    if args.write:
+        store.write(observations)
+        ind_path = reg_dir / "indicators.json"
+        registry = IndicatorRegistry.load(ind_path)
+        for ind in indicators:
+            registry.add(ind)
+        registry.save(ind_path)
+        print(f"\nWrote {len(observations):,} observations and "
+              f"{len(indicators)} indicators")
+    else:
+        print(f"\nDry run: {len(observations):,} observations ready. "
+              f"Pass --write to store them.")
+    return 0
+
+
+def cmd_memberships(args: argparse.Namespace) -> int:
+    """Write curated institutional-membership relations (EU, EMU, OPEC, OECD)."""
+    from .graph.relations import RelationStore
+    from .registry.memberships import ORGANIZATIONS, membership_relations
+
+    root = Path(args.data)
+    _, _, reg_dir = _paths(root)
+    ent_path = reg_dir / "entities.json"
+    if not ent_path.exists():
+        print("No entity registry. Run `macrodiscovery ingest` first.")
+        return 1
+
+    entities = EntityRegistry.load(ent_path)
+    added = 0
+    for org in ORGANIZATIONS:
+        if entities.get(org.id) is None:
+            entities.add(org)
+            added += 1
+    if added:
+        entities.save(ent_path)
+        print(f"Added {added} organisation entities to the registry")
+
+    rels = list(membership_relations())
+    unknown = sorted({
+        r.source for r in rels if entities.get(r.source) is None
+    } | {r.target for r in rels if entities.get(r.target) is None})
+    if unknown:
+        # A typo in curated data must fail loudly, not store a phantom entity.
+        print(f"FAILED: curated members reference unknown entities: {unknown}")
+        return 1
+
+    relations = RelationStore(root / "relations")
+    n = relations.write(rels, overwrite=True)
+    orgs = sorted({str(r.target) for r in rels})
+    print(f"{n:,} member-year relations stored for {', '.join(orgs)}")
+    return 0
+
+
 def cmd_curate(args: argparse.Namespace) -> int:
     """Build the indicator registry from a source catalog."""
     from .registry.promote import build_registry, review_queue
@@ -588,6 +665,22 @@ def main(argv: list[str] | None = None) -> int:
     net.add_argument("--limit", type=int, default=6)
     net.add_argument("--write", action="store_true", help="store derived indicators")
     net.set_defaults(func=cmd_network)
+
+    spa = sub.add_parser(
+        "spatial",
+        help="derive trade-weighted partner indicators (spatial lags)",
+    )
+    spa.add_argument("--start", type=int, default=None)
+    spa.add_argument("--end", type=int, default=None)
+    spa.add_argument("--reconcile", default="reporter", choices=["reporter", "max", "mean"])
+    spa.add_argument("--write", action="store_true", help="store derived observations")
+    spa.set_defaults(func=cmd_spatial)
+
+    mem = sub.add_parser(
+        "memberships",
+        help="write curated institutional-membership relations (EU, EMU, OPEC, OECD)",
+    )
+    mem.set_defaults(func=cmd_memberships)
 
     cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
     cur.add_argument("--offline", action="store_true", help="cache only, no network")

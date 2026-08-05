@@ -14,9 +14,10 @@ See `docs/specs/hypothesis-engine.md`.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -43,12 +44,25 @@ VERSION = "0.1.0"
 
 @dataclass(frozen=True, slots=True)
 class EngineConfig:
-    """How a search should be run. Every field ends up in the result."""
+    """How a search should be run. Every field ends up in the result.
+
+    `variable_transforms` overrides `transform` per variable (the target
+    included), so a search can relate the LEVEL of one thing to the GROWTH of
+    another -- the all-or-nothing transform forced a false choice.
+
+    `lags` maps a variable (the target included) to lag orders; each lag k
+    becomes a candidate column named `<var>.L<k>`, shifted within entity
+    AFTER that variable's transform. Lagging the target adds an
+    autoregressive term to the search -- the honest way to ask "does X add
+    anything beyond the series' own history?".
+    """
 
     target: IndicatorId
     candidates: tuple[IndicatorId, ...] = ()
     backend: str = "auto"
     transform: Transform = Transform.LEVELS
+    variable_transforms: Mapping[str, Transform] = field(default_factory=dict)
+    lags: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     max_complexity: int = 12
     max_candidates: int = 8
     min_observations: int = 40
@@ -78,6 +92,53 @@ def apply_transform(panel: pd.DataFrame, transform: Transform) -> pd.DataFrame:
         # which is why it is a recorded choice rather than a default.
         return panel - grouped.transform("mean")
     return panel
+
+
+_LAG_SUFFIX = re.compile(r"^(?P<base>.+)\.L(?P<k>\d+)$")
+
+
+def base_name(variable: str) -> str:
+    """The indicator behind a (possibly lagged) column name.
+
+    `NY.GDP.PCAP.CD.L1` is a column of the frame, not an indicator; metadata
+    lookups (dimensions, labels, identities) go through the base.
+    """
+    m = _LAG_SUFFIX.match(variable)
+    return m.group("base") if m else variable
+
+
+def lag_of(variable: str) -> int:
+    m = _LAG_SUFFIX.match(variable)
+    return int(m.group("k")) if m else 0
+
+
+def build_frame(
+    panel: pd.DataFrame,
+    target: str,
+    candidates: list[str],
+    transform: Transform,
+    variable_transforms: Mapping[str, Transform] | None = None,
+    lags: Mapping[str, tuple[int, ...] | list[int]] | None = None,
+) -> pd.DataFrame:
+    """The frame a search actually fits: per-variable transforms, then lags.
+
+    Shared with the validation gauntlet, which must reconstruct EXACTLY this
+    frame from the recorded evidence -- scoring a candidate fitted on growth
+    rates against a panel of levels is a silent false refutation.
+    """
+    per_var = {name: transform for name in (target, *candidates)}
+    per_var.update(variable_transforms or {})
+    cols: dict[str, pd.Series] = {}
+    for name in (target, *candidates):
+        if name not in panel.columns:
+            continue
+        col = apply_transform(panel[[name]], per_var[name])[name]
+        cols[name] = col
+        for k in (lags or {}).get(name, ()):
+            # Lag AFTER the transform: the lag of a growth rate is last
+            # year's growth, which is what an autoregressive term means.
+            cols[f"{name}.L{int(k)}"] = col.groupby(level="entity").shift(int(k))
+    return pd.DataFrame(cols)
 
 
 class HypothesisEngine(AnalyticalModule):
@@ -175,7 +236,10 @@ class HypothesisEngine(AnalyticalModule):
             )
             candidates = candidates[: cfg.max_candidates]
 
-        frame = apply_transform(data.panel[[target, *candidates]], cfg.transform)
+        frame = build_frame(
+            data.panel, target, candidates,
+            cfg.transform, cfg.variable_transforms, cfg.lags,
+        )
         frame = frame.replace([np.inf, -np.inf], np.nan).dropna()
         if len(frame) < cfg.min_observations:
             result.failed = (
@@ -184,18 +248,31 @@ class HypothesisEngine(AnalyticalModule):
             )
             return result
 
-        X = {c: frame[c].to_numpy(dtype=float) for c in candidates}
+        # Lag columns join the candidate pool; a lag of the TARGET is a
+        # candidate too (the autoregressive term), never the target itself.
+        search_vars = [c for c in frame.columns if c != target]
+
+        X = {c: frame[c].to_numpy(dtype=float) for c in search_vars}
         y = frame[target].to_numpy(dtype=float)
 
+        per_var = {name: cfg.transform for name in (target, *candidates)}
+        per_var.update(cfg.variable_transforms)
+        dimensionless = {Transform.LOG, Transform.LOG_DIFFERENCE}
+
+        # A transformed column is no longer in its original units: differences
+        # keep them, logs and growth rates do not. Per column, now that
+        # transforms are per-variable.
         dims: dict[str, Dim] = {}
-        for c in candidates:
-            dims[c] = dim_of(data.indicators.get(IndicatorId(c)))
-        target_dim = dim_of(data.indicators.get(cfg.target))
-        # A transformed panel is no longer in its original units: differences
-        # keep them, logs and growth rates do not.
-        if cfg.transform in {Transform.LOG, Transform.LOG_DIFFERENCE}:
-            dims = {k: Dim() for k in dims}
-            target_dim = Dim()
+        for c in search_vars:
+            base = base_name(c)
+            dims[c] = (
+                Dim() if per_var.get(base, cfg.transform) in dimensionless
+                else dim_of(data.indicators.get(IndicatorId(base)))
+            )
+        target_dim = (
+            Dim() if per_var[target] in dimensionless
+            else dim_of(data.indicators.get(cfg.target))
+        )
 
         spec = SearchSpec(
             max_complexity=cfg.max_complexity,
@@ -241,8 +318,10 @@ class HypothesisEngine(AnalyticalModule):
         used = sorted(expr.tree.variables())
         labels: dict[str, str] = {}
         for name in used:
-            ind: Indicator | None = data.indicators.get(IndicatorId(name))
-            labels[name] = ind.label if ind else name
+            ind: Indicator | None = data.indicators.get(IndicatorId(base_name(name)))
+            label = ind.label if ind else base_name(name)
+            k = lag_of(name)
+            labels[name] = f"{label} (lag {k})" if k else label
 
         target_ind = data.indicators.get(cfg.target)
         target_label = target_ind.label if target_ind else str(cfg.target)
@@ -283,6 +362,10 @@ class HypothesisEngine(AnalyticalModule):
                 "complexity": expr.complexity,
                 "r2_in_sample": expr.fit,
                 "transform": cfg.transform.value,
+                "variable_transforms": {
+                    k: v.value for k, v in cfg.variable_transforms.items()
+                },
+                "lags": {k: list(v) for k, v in cfg.lags.items()},
                 "variable_labels": labels,
                 "dimension": str(dim_of(target_ind)),
                 "searched_alternatives": evaluated,
