@@ -354,6 +354,64 @@ def cmd_network(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest_gravity(args: argparse.Namespace) -> int:
+    """Ingest CEPII Gravity: distance/contiguity/language/colony + WTO years."""
+    from .graph.relations import RelationStore
+    from .harmonize.cepii import CepiiHarmonizer
+    from .sources.bulkfile import CEPIIGravitySource
+
+    root = Path(args.data)
+    cache, _, reg_dir = _paths(root)
+    ent_path = reg_dir / "entities.json"
+    if not ent_path.exists():
+        print("No entity registry. Run `macrodiscovery ingest` first.")
+        return 1
+    entities = EntityRegistry.load(ent_path)
+    if entities.get("WTO") is None:
+        print("No WTO entity. Run `macrodiscovery memberships` first.")
+        return 1
+
+    source = CEPIIGravitySource(cache, offline=args.offline)
+    print("Fetching CEPII Gravity (206 MB zip; cached after first run) ...",
+          flush=True)
+    h = CepiiHarmonizer(entities)
+    rels = h.harmonize(source)
+    print(f"  {h.stats.summary()}")
+
+    relations = RelationStore(root / "relations")
+    n = relations.write(rels, overwrite=True)
+    print(f"{n:,} relations stored. Version: {relations.dataset_version()}")
+    return 0
+
+
+def cmd_breaks(args: argparse.Namespace) -> int:
+    """Detect structural breaks in indicator series."""
+    from .graph.slice import build_slice
+    from .modules.base import RunContext
+    from .modules.breaks import BreaksConfig, StructuralBreaks
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    registry = IndicatorRegistry.load(reg_dir / "indicators.json")
+
+    sl = build_slice(
+        store, registry, args.indicators,
+        start=args.start, end=args.end, min_coverage=0.0,
+    )
+    module = StructuralBreaks(BreaksConfig(min_shift_sigma=args.min_shift))
+    result = module.run(sl, RunContext(seed=args.seed))
+    if result.failed:
+        print(f"FAILED: {result.failed}")
+        return 1
+    print(result.summary())
+    for note in result.notes:
+        print(f"  {note}")
+    for ev in result.evidence[: args.limit]:
+        print()
+        print(module.explain(ev))
+    return 0
+
+
 def cmd_spatial(args: argparse.Namespace) -> int:
     """Derive trade-weighted partner indicators (spatial lags)."""
     from .graph.relations import RelationStore
@@ -665,6 +723,23 @@ def main(argv: list[str] | None = None) -> int:
     net.add_argument("--limit", type=int, default=6)
     net.add_argument("--write", action="store_true", help="store derived indicators")
     net.set_defaults(func=cmd_network)
+
+    grv = sub.add_parser(
+        "ingest-gravity",
+        help="ingest CEPII Gravity: distance, contiguity, language, colony, WTO",
+    )
+    grv.add_argument("--offline", action="store_true", help="cache only, no network")
+    grv.set_defaults(func=cmd_ingest_gravity)
+
+    brk = sub.add_parser("breaks", help="detect structural breaks in indicator series")
+    brk.add_argument("indicators", nargs="+", help="indicator ids to scan")
+    brk.add_argument("--start", type=int, default=1970)
+    brk.add_argument("--end", type=int, default=None)
+    brk.add_argument("--min-shift", type=float, default=0.8,
+                     help="smallest reportable mean shift, in sigma")
+    brk.add_argument("--seed", type=int, default=0)
+    brk.add_argument("--limit", type=int, default=6)
+    brk.set_defaults(func=cmd_breaks)
 
     spa = sub.add_parser(
         "spatial",

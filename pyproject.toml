@@ -25,6 +25,9 @@ dependencies = [
     # extra: a discovery run that cannot show its Pareto front or its
     # gauntlet record is much harder to review.
     "matplotlib>=3.8",
+    # Change-point detection for the structural-breaks module. Small, pure
+    # scientific dependency; the out_of_time diagnosis points at this module.
+    "ruptures>=1.1",
 ]
 
 [project.optional-dependencies]

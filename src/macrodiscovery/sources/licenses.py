@@ -124,6 +124,17 @@ LICENSES: dict[SourceId, SourceLicense] = {
         redistribution=Redistribution.PERMITTED,
         attribution="Penn World Table 10.01, Feenstra, Inklaar & Timmer (2015), CC BY 4.0",
     ),
+    SourceId("cepii_gravity"): SourceLicense(
+        source=SourceId("cepii_gravity"),
+        name="Etalab Open Licence 2.0",
+        url="https://www.etalab.gouv.fr/wp-content/uploads/2018/11/open-licence.pdf",
+        redistribution=Redistribution.PERMITTED,
+        attribution=(
+            "CEPII Gravity database V202211; Conte, Cotterlaz & Mayer (2022), "
+            "CEPII Working Paper 2022-05"
+        ),
+        note="Etalab 2.0 permits reuse and redistribution with attribution.",
+    ),
     SourceId("curated_memberships"): SourceLicense(
         source=SourceId("curated_memberships"),
         name="Public record (hand-curated)",

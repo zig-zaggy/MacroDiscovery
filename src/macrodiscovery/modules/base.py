@@ -149,6 +149,9 @@ class GraphSlice:
     dataset_version: str
     scope: Scope
     dropped: Mapping[str, int] = field(default_factory=dict)
+    # Point-in-time marker: when set, the slice admits only observations
+    # published by this date (fail-closed). None = latest revisions.
+    as_of: Any = None  # datetime.date | None
 
     @property
     def n_entities(self) -> int:
@@ -173,6 +176,17 @@ class GraphSlice:
         for key, n in self.dropped.items():
             if n:
                 out.append(f"extraction dropped {n} rows ({key})")
+        if self.as_of is None:
+            out.append(
+                "fitted on latest-revision values; the figures published at "
+                "the time may have differed (build an as_of slice for a "
+                "real-time claim)"
+            )
+        else:
+            out.append(
+                f"point-in-time slice: only values published by {self.as_of}; "
+                f"sources without release dates are excluded (fail-closed)"
+            )
         return out
 
 

@@ -410,11 +410,18 @@ def permutation(
 def benchmark(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
     *, coefficients: tuple[float, float] = (1.0, 0.0),
+    revision_state: str = "latest-revision",
 ) -> TestResult:
     """Compare against baselines we already had.
 
     The question is not "does it fit?" but "does it beat what we already had?".
     Many macro series are near-random-walks that any smooth function tracks.
+
+    `revision_state` records which vintage of the data the baselines saw. A
+    random walk on final revised figures is a slightly unfair baseline for a
+    forecasting claim -- the real-time forecaster only had the first
+    published values -- so the state is recorded rather than assumed. Run the
+    gauntlet on an `as_of` slice for the real-time version.
     """
     observed = _score(tree, panel, target, variables, coefficients)
     y = panel[target].to_numpy(dtype=float)
@@ -441,7 +448,7 @@ def benchmark(
     return TestResult(
         "benchmark", outcome, observed, best,
         f"R2={observed:.3f} vs best baseline {best_name}={best:.3f}",
-        {"baselines": baselines},
+        {"baselines": baselines, "revision_state": revision_state},
     )
 
 
@@ -671,7 +678,11 @@ def run_gauntlet(
         tree, usable, target, variables, coefficients=coeffs
     )
     record.results["benchmark"] = benchmark(
-        tree, usable, target, variables, coefficients=coeffs
+        tree, usable, target, variables, coefficients=coeffs,
+        revision_state=(
+            f"as-published-by-{data.as_of}" if getattr(data, "as_of", None)
+            else "latest-revision"
+        ),
     )
     record.results["bootstrap"] = bootstrap_stability(
         tree, usable, target, variables, seed=seed

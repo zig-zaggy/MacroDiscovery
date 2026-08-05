@@ -422,6 +422,12 @@ class RelationKind(Enum):
     TRANSMITS_ENERGY = "transmits_energy"
     SHARES_CURRENCY = "shares_currency"
     MEMBER_OF = "member_of"
+    # Gravity controls: near-static pair attributes every bilateral analysis
+    # needs, or the network modules keep rediscovering geography.
+    DISTANCE = "distance"              # Great-circle km between the pair
+    ADJACENT_TO = "adjacent_to"        # Shared land border
+    SHARES_LANGUAGE = "shares_language"  # Common official language
+    COLONIAL_TIE = "colonial_tie"      # Past colonial relationship
 
 
 @dataclass(frozen=True, slots=True)

@@ -98,6 +98,53 @@ class EmberSource(BulkFileSource):
     rate_limit_seconds = 0.0
 
 
+CEPII = SourceId("cepii_gravity")
+
+
+class CEPIIGravitySource(BulkFileSource):
+    """CEPII Gravity database: the controls every bilateral analysis needs.
+
+    Distance, contiguity, common language, colonial ties -- plus WTO
+    membership per country-year, which the curated-memberships module
+    deliberately left to this dataset (164 accession dates are data here,
+    recollection anywhere else).
+
+    Licence: Etalab 2.0 (open, attribution). The file is a zip of one large
+    CSV (country-pair-year, 1948-2020); parse with `frame()`, which restricts
+    to the columns asked for -- the full table is ~3.7M rows by 80+ columns
+    and nothing here needs all of it at once.
+    """
+
+    id = CEPII
+    base_url = ""
+    layers = frozenset({Layer.TRADE, Layer.INSTITUTIONS})
+    file_url = (
+        "https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/Gravity_csv_V202211.zip"
+    )
+    endpoint_name = "Gravity_csv_V202211.zip"
+    rate_limit_seconds = 0.0
+    version = "V202211"
+
+    def frame(self, columns: list[str], *, refresh: bool = False):  # type: ignore[no-untyped-def]
+        """Selected columns of the gravity table as a DataFrame."""
+        import zipfile
+
+        import pandas as pd
+
+        resp = self.fetch_bulk(refresh=refresh)
+        with zipfile.ZipFile(io.BytesIO(resp.body)) as z:
+            # The zip also carries country and label lookup tables; the main
+            # table is the one named Gravity_*.csv.
+            names = [
+                n for n in z.namelist()
+                if n.lower().startswith("gravity_") and n.lower().endswith(".csv")
+            ]
+            if not names:
+                raise ValueError(f"no Gravity_*.csv inside {self.endpoint_name}")
+            with z.open(names[0]) as f:
+                return pd.read_csv(f, usecols=columns, low_memory=False)
+
+
 class PWTSource(BulkFileSource):
     """Penn World Table 10.01, the production layer's core.
 

@@ -12,6 +12,7 @@ disable the filter precisely where it is trusted (ADR-0006).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 
 import numpy as np
 
@@ -33,11 +34,20 @@ def build_slice(
     entities: Sequence[str] | None = None,
     start: int | None = None,
     end: int | None = None,
+    as_of: date | None = None,
     min_coverage: float = 0.0,
     curated_only: bool = True,
     frequency: str = "A",
 ) -> GraphSlice:
-    """Extract a panel and everything a module needs to interpret it."""
+    """Extract a panel and everything a module needs to interpret it.
+
+    `as_of` builds a point-in-time slice: only observations published by that
+    date are admitted, which is what makes a forecasting claim honest. It
+    fails closed -- observations without a release date are excluded, so
+    sources that do not record vintages (most of WDI) thin out sharply. That
+    is the correct behaviour: "we cannot show this was knowable" is not
+    licence to assume it was.
+    """
     wanted = [str(i) for i in indicators]
 
     if curated_only:
@@ -56,9 +66,12 @@ def build_slice(
     if not wanted:
         raise SliceError("no indicators requested")
 
-    df = store.read(wanted, entities=entities, start=start, end=end)
+    df = store.read(wanted, entities=entities, start=start, end=end, as_of=as_of)
     if df.empty:
-        raise SliceError(f"no observations for {wanted[:5]}")
+        raise SliceError(
+            f"no observations for {wanted[:5]}"
+            + (f" knowable by {as_of}" if as_of else "")
+        )
 
     df = df[df["frequency"] == frequency]
     if df.empty:
@@ -122,4 +135,5 @@ def build_slice(
             layers=layers,
         ),
         dropped=dropped,
+        as_of=as_of,
     )
