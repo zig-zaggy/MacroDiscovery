@@ -124,6 +124,14 @@ class Layout:
     bar_gap: float = 0.02       # surface gap between adjacent fills
     grid_width: float = 0.7
 
+    # Title block spacing. `title_pad` lifts the title off the axes to leave
+    # room for the subtitle; `subtitle_y` places the subtitle in axes
+    # coordinates. Raise title_pad and lower subtitle_y together to open the
+    # gap between them without moving the block as a whole.
+    title_pad: float = 30.0     # points, when a subtitle is present
+    title_pad_bare: float = 12.0
+    subtitle_y: float = 1.018
+
 
 @dataclass(frozen=True, slots=True)
 class Theme:

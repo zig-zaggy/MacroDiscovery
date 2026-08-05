@@ -19,11 +19,14 @@ def titles(ax: Any, title: str, subtitle: str | None = None, *, theme: Theme) ->
     only in surrounding prose gets separated from it the moment someone
     screenshots the figure.
     """
-    p, t = theme.palette, theme.typography
-    ax.set_title(title, loc="left", pad=22 if subtitle else 12,
-                 fontsize=t.title, color=p.text_primary, fontweight="600")
+    p, t, g = theme.palette, theme.typography, theme.layout
+    ax.set_title(
+        title, loc="left",
+        pad=g.title_pad if subtitle else g.title_pad_bare,
+        fontsize=t.title, color=p.text_primary, fontweight="600",
+    )
     if subtitle:
-        ax.text(0, 1.035, subtitle, transform=ax.transAxes,
+        ax.text(0, g.subtitle_y, subtitle, transform=ax.transAxes,
                 fontsize=t.subtitle, color=p.text_secondary, va="bottom", ha="left")
 
 
