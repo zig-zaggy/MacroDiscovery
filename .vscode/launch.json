@@ -1,0 +1,52 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Quickstart: discovery to validation",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/examples/quickstart.py",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "justMyCode": false
+    },
+    {
+      "name": "Current file",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${file}",
+      "console": "integratedTerminal",
+      // Run from the repo root so relative paths like "data/store" resolve
+      // wherever the file itself happens to live.
+      "cwd": "${workspaceFolder}",
+      "justMyCode": false
+    },
+    {
+      "name": "CLI: status",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "macrodiscovery.cli",
+      "args": ["status"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "CLI: eda (high severity)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "macrodiscovery.cli",
+      "args": ["eda", "--severity", "high"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "CLI: prompt for arguments",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "macrodiscovery.cli",
+      "args": ["${command:pickArgs}"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

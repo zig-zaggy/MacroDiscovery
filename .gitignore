@@ -42,6 +42,7 @@ Thumbs.db
 # overrides belong in .vscode/settings.local.json.
 .vscode/*
 !.vscode/settings.json
+!.vscode/launch.json
 .vscode/settings.local.json
 
 # Editable-install artifacts

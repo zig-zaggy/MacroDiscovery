@@ -32,9 +32,13 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 ## Status
 
-**Phase 1 — data acquisition.** Working: World Bank connector, harmonizer with full provenance, entity and indicator registries, Parquet store with point-in-time (vintage) queries, and licence-gated data export. 1,281 curated indicators across all ten domain layers; 113 tests.
+**Phases 1–3 working.** Data acquisition, the hypothesis engine, the validation gauntlet, and network analysis.
 
-**6.2 million observations** across 1,063 indicators, 219 countries, 1750-2026, from six free sources — see [`dataset/CONTENTS.md`](dataset/CONTENTS.md) for the full inventory. The data files are not committed (large, and the redistribution decision is open); running the commands below reproduces them. Later phases — the hypothesis engine, validation gauntlet, and analytical modules — are specified but not yet built.
+**6.2 million observations** across 1,074 indicators and 219 countries (1750–2026), plus **181,649 bilateral trade relations** across 209 countries (2015–2022), from seven free sources — see [`dataset/CONTENTS.md`](dataset/CONTENTS.md). The data files are not committed (large, and the redistribution decision is open); the commands below reproduce them.
+
+Two of eight analytical modules are built: **symbolic regression** (pluggable backends, dimensional and identity filtering) and **network analysis** (ten trade-network metrics written back as ordinary indicators). Every candidate faces the falsification gauntlet before it can be called a hypothesis. 221 tests.
+
+Still specified but not built: causal discovery, Bayesian modelling, agent-based simulation, time-series and structural breaks, literature retrieval, and orchestration.
 
 ### Setup
 
@@ -42,10 +46,10 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 python -m venv .venv
 .venv\Scripts\Activate.ps1        # PowerShell; use .venv/bin/activate on Unix
 pip install -e ".[dev]"
-pytest                            # 113 tests
+pytest                            # 221 tests
 ```
 
-VS Code picks up `.venv` automatically from `.vscode/settings.json`. If it doesn't, use **Python: Select Interpreter** and choose `.venv`.
+VS Code picks up `.venv` from the committed `.vscode/settings.json`, and activates it in new terminals. Reload the window after a fresh clone. See [`docs/MANUAL.md`](docs/MANUAL.md#vs-code) if a terminal comes up unactivated.
 
 ### Use
 
@@ -54,14 +58,20 @@ macrodiscovery curate                    # build the indicator registry
 macrodiscovery ingest --via-csv --resume # World Bank, resumable
 macrodiscovery ingest-bulk               # OWID, Ember, Penn World Table
 macrodiscovery ingest-fred               # FRED, with real vintages (needs a key)
+macrodiscovery ingest-trade --start 2015 --end 2022 --resume  # Comtrade edges
+macrodiscovery network --start 2015 --end 2022 --write        # network position
 macrodiscovery status                    # what is stored
+macrodiscovery eda --severity high       # data-quality problems
 macrodiscovery export                    # write redistributable products
 ```
+
+Then [`examples/quickstart.py`](examples/quickstart.py) runs discovery through validation end to end.
 
 FRED needs a free key from [fredaccount.stlouisfed.org/apikeys](https://fredaccount.stlouisfed.org/apikeys). Put it in `data/.env` as `FRED_API_KEY=...` — that path is gitignored, and the key is stripped from cache metadata so it never lands on disk.
 
 | Document | Purpose |
 | --- | --- |
+| [`docs/MANUAL.md`](docs/MANUAL.md) | **Start here to use it** — commands, recipes, and what will bite you |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System shape, layers, data flow, package layout |
 | [`docs/specs/data-model.md`](docs/specs/data-model.md) | Observation records, provenance, indicator registry, panel schema |
 | [`docs/specs/knowledge-graph.md`](docs/specs/knowledge-graph.md) | Temporal knowledge graph: node/edge types, storage, queries |
