@@ -1,6 +1,6 @@
 # User manual
 
-How to actually use what's built. This grows as analytical modules land — right now it covers the data layer, the hypothesis engine, the validation gauntlet, and network analysis.
+How to actually use what's built. This grows as analytical modules land — right now it covers the data layer, the hypothesis engine, the validation gauntlet, network analysis, structural breaks, per-bloc fits, and the bilateral graph (trade, migration, remittances, gravity, memberships).
 
 Everything here is tested against the real store. Where a command's output is shown, that is what it printed.
 
@@ -10,7 +10,7 @@ Everything here is tested against the real store. Where a command's output is sh
 python -m venv .venv
 .venv\Scripts\Activate.ps1        # PowerShell; .venv/bin/activate on Unix
 pip install -e ".[dev]"
-pytest                            # 221 tests
+pytest                            # 256 tests
 ```
 
 ### VS Code
@@ -48,10 +48,10 @@ Two things worth knowing before you start:
 
 | | |
 | --- | --- |
-| Observations | 6.2M across 1,074 indicators, 219 entities, 1750–2026 |
-| Relations | 181,649 bilateral trade edges, 209 countries, 2015–2022 |
-| Searchable | 1,065 indicators that are both curated **and** have data |
-| Sources | World Bank, FRED, OWID (energy + CO₂), Penn World Table, Ember, Comtrade |
+| Observations | 6.2M across 1,076 indicators, 219 entities, 1750–2026 |
+| Relations | 500K+ edges across 8 kinds: trade (both reporting sides), migrant stocks 1990–2024, remittances, distance/contiguity/language/colonial ties, memberships |
+| Searchable | 1,067 indicators that are curated, have data, **and** carry a verified unit |
+| Sources | World Bank, FRED, OWID (energy + CO₂), Penn World Table, Ember, Comtrade, UN DESA, KNOMAD, CEPII Gravity |
 
 Searchable indicators by domain layer:
 
@@ -167,7 +167,38 @@ print(adj.sum(axis=1).nlargest(5) / 1e9)          # total exports, USD bn
 rel.adjacency("trades_with", 2022, reconcile="max")   # "reporter" | "max" | "mean"
 ```
 
-Bilateral trade is asymmetric — A's reported exports to B rarely match B's reported imports. Both sides are stored with `reported_by`, and the gap is itself informative (it tracks smuggling, transfer pricing, statistical capacity). Currently only exports were ingested, so every edge has one reporting side; `rel.reporting_discrepancy(...)` returns empty until you run `ingest-trade --both-directions`.
+Bilateral trade is asymmetric — A's reported exports to B rarely match B's reported imports. Both sides are stored with `reported_by`, and the gap is itself informative (it tracks smuggling, transfer pricing, statistical capacity). With both directions ingested (`ingest-trade --both-directions`), `rel.reporting_discrepancy("trades_with", 2022)` ranks the pairs whose two accounts disagree most.
+
+## The rest of the graph
+
+Trade is one of eight edge kinds. The others:
+
+```python
+rel.read(["migrates_to"])      # UN DESA migrant stocks by origin->destination, 1990-2024
+rel.read(["remits_to"])        # KNOMAD bilateral remittances, USD millions
+rel.read(["distance"])         # CEPII great-circle km (stored once, at year 2020)
+rel.read(["adjacent_to"])      # shared borders
+rel.read(["shares_language"])  # common official language
+rel.read(["colonial_tie"])     # past colonial relationship
+rel.read(["member_of"])        # EU / euro area / OPEC / OECD (curated) + WTO (from CEPII)
+```
+
+Direction conventions that matter: `migrates_to` points from country of birth to country of residence and holds **stocks**, not flows; `remits_to` points from the sending country to the receiving one; membership rows exist per member-year, so `members_of(rel, "EUU", 2015)` returns the 28-member EU and the same call for 2021 returns 27.
+
+```python
+from macrodiscovery.registry.memberships import members_of
+members_of(rel, "WTO", 2001)   # pre-China accession
+```
+
+Gravity edges are the controls a bilateral analysis needs — without distance and contiguity in the model, a trade-network finding is usually geography wearing a disguise.
+
+## Spatial lags: your partners' economies as your variable
+
+```powershell
+macrodiscovery spatial --write
+```
+
+This derives `NET.TRADE.PARTNER_GROWTH` (export-weighted average of partner countries' GDP growth — demand conditions in the markets you sell into) and `NET.TRADE.PARTNER_GDPPC` (partner income level). They behave like any other indicator, and they earn their keep: partner growth alone explains ~25% of cross-country GDP-growth variance 2015–2022, and Australia's China-heavy export basket visibly cushions its 2020 dip.
 
 ## Network position as a variable
 
@@ -240,6 +271,36 @@ print(record.summary())
 hyp = promote(cand, record, refutation_for(best))
 ```
 
+### Per-variable transforms and lags
+
+The transform doesn't have to be all-or-nothing, and the search can include a series' own history:
+
+```python
+engine = HypothesisEngine(EngineConfig(
+    target=IndicatorId("NY.GDP.MKTP.KD.ZG"),
+    candidates=(IndicatorId("NET.TRADE.PARTNER_GROWTH"), IndicatorId("FP.CPI.TOTL.ZG")),
+    variable_transforms={"FP.CPI.TOTL.ZG": Transform.DIFFERENCE},  # this one only
+    lags={"NY.GDP.MKTP.KD.ZG": (1,)},   # target lag = an honest AR term
+))
+```
+
+Lag columns appear as `<indicator>.L1` in expressions and are labelled "(lag 1)" in `explain()`. Lagging the target is the honest way to ask *"does X add anything beyond the series' own history?"* — and the gauntlet reconstructs exactly this frame from the recorded evidence, so a candidate fitted on growth rates is never scored against levels.
+
+### The alternative-source test
+
+If the concept registry knows a second, independent measurement of a variable (WB ↔ OWID CO₂, WB ↔ PWT GDP), the gauntlet can swap it in and demand the fit survive:
+
+```python
+from macrodiscovery.registry.concepts import swap_map
+
+swaps = swap_map((TARGET, *CANDIDATES))          # variable -> alternative indicator
+sl = build_slice(store, registry, [TARGET, *CANDIDATES, *swaps.values()],
+                 start=2015, end=2022, min_coverage=0.5)
+record = run_gauntlet(cand, sl, alternatives=swaps)
+```
+
+A relationship that only holds in one source's measurement is a data-collection artefact, not an economic fact. The bar is relative as well as absolute: a fit that halves when the measurement changes fails even if what remains is positive.
+
 ### What that actually produces
 
 The example finds CO₂ per capita ≈ √(energy per capita), R²=0.79, and then **refuses to promote it**:
@@ -268,10 +329,38 @@ There is deliberately **no aggregate score** — one number would be gamed by th
 | Fails permutation | **Fatal.** Indistinguishable from noise given the search size |
 | Fails both holdouts | **Fatal.** Describes its sample, not economies |
 | Loses to a baseline | **Fatal.** Hasn't earned attention |
-| Fails out-of-time only | Likely a structural break — a lead, not a refutation |
-| Fails out-of-country only | Conditional on something country-specific; that condition may be the finding |
+| Fails out-of-time only | Likely a structural break — run `macrodiscovery breaks <indicator>` |
+| Fails out-of-country only | Conditional on something country-specific — chase it with per-bloc fits |
+| Fails alternative_source | A measurement artefact, not an economic relationship |
 
 `record.diagnosis()` says which.
+
+## Structural breaks
+
+```powershell
+macrodiscovery breaks NE.TRD.GNFS.ZS NY.GDP.MKTP.KD.ZG --start 1970
+```
+
+PELT mean-shift detection per country series, plus a synchrony check across countries. Two evidence kinds come back: `structural_break` (which countries shift, when, by how many sigma) and `common_shock` (years where breaks cluster — those mark world events, not country noise). On real data the largest shifts it finds are recognisably history: Iraq 1997, El Salvador 1979, Georgia and Bosnia 1995, Venezuela 2021.
+
+The caveats are structural: a break *describes* the series, it never explains it; annual data cannot place a break more precisely than the year; and breaks within 4 years of either end of a series are undetectable by construction — an absent break is not evidence of stability.
+
+## Per-bloc fits
+
+When out-of-country says "conditional on something country-specific", this finds the condition:
+
+```python
+from macrodiscovery.modules.symbolic.blocs import (
+    blocs_from_memberships, blocs_from_registry, fit_per_bloc, heterogeneity_evidence,
+)
+
+blocs = blocs_from_registry(entities, "income_group")          # or "region"
+blocs = blocs_from_memberships(rel, ["EUU", "OED", "OPC"], 2019)  # graph-defined, time-scoped
+
+fits = fit_per_bloc(tree, sl.panel, target, blocs)
+```
+
+The form is held fixed; only the affine coefficients refit per bloc, so the question stays "does ONE relationship hold at different strengths?" rather than mutating mid-answer. First real finding: the CO₂-per-energy slope inside OPEC is 3.5× the OECD's — the fuel-mix difference, made visible.
 
 ## Things that will bite you
 
@@ -306,8 +395,12 @@ macrodiscovery curate                      # indicator registry from the WDI cat
 macrodiscovery ingest --via-csv --resume   # World Bank (~1,000 indicators; hours, throttled)
 macrodiscovery ingest-bulk                 # OWID, Ember, Penn World Table (minutes)
 macrodiscovery ingest-fred                 # FRED with vintages (needs a key)
-macrodiscovery ingest-trade --start 2015 --end 2022 --resume   # Comtrade (hours)
+macrodiscovery ingest-trade --start 2015 --end 2022 --both-directions --resume   # Comtrade (hours)
+macrodiscovery memberships                 # curated EU/EMU/OPEC/OECD member-years (seconds)
+macrodiscovery ingest-gravity              # CEPII distance/contiguity/language/colony + WTO (206 MB, once)
+macrodiscovery ingest-bilateral            # KNOMAD remittances + UN DESA migrant stocks (minutes)
 macrodiscovery network --start 2015 --end 2022 --write
+macrodiscovery spatial --write             # trade-weighted partner indicators
 macrodiscovery validate --write
 ```
 
@@ -322,18 +415,17 @@ Every long step is resumable and cache-backed, so an interruption costs nothing 
 | `graph/relations.py` | Edges, adjacency matrices, reporting discrepancies |
 | `graph/slice.py` | Store → `GraphSlice`, the boundary modules see |
 | `modules/base.py` | The `AnalyticalModule` contract every analysis implements |
-| `modules/symbolic/` | Hypothesis engine: expression trees, backends, filters |
-| `modules/network/` | Network metrics and the derived-indicator write-back |
+| `modules/symbolic/` | Hypothesis engine: expression trees, backends, filters, per-bloc fits |
+| `modules/network/` | Network metrics, spatial lags, and the derived-indicator write-back |
+| `modules/breaks/` | Structural-break detection (PELT) |
 | `validation/gauntlet.py` | The seven falsification tests |
-| `registry/` | Indicator and entity registries, curation, validation |
+| `registry/` | Indicator, entity, concept, and membership registries; curation; validation |
+| `harmonize/` | Source records → canonical observations and relations |
 
 Specs in [`docs/specs/`](specs/) explain *why* each is shaped the way it is; [`docs/adr/`](adr/) records what was chosen and what was rejected.
 
 ## Not built yet
 
-Causal discovery, Bayesian modelling, agent-based simulation, time-series and structural breaks, literature retrieval, and orchestration. The module contract was designed against all of them, and network analysis was its second implementation — it read the relation store rather than a panel and wrote graph content back, without reshaping the interface.
+Causal discovery, Bayesian modelling, agent-based simulation, literature retrieval, and orchestration. The module contract was designed against all of them; network analysis and structural breaks were its second and third implementations, and neither reshaped the interface.
 
-Two gaps you'll notice while using it:
-
-- **`alternative_source` and `expert_review` are always `SKIPPED`.** The first needs the concept layer (linking WDI/OWID/Ember CO₂ as one concept); the second needs a researcher. They're recorded rather than omitted, so an absent test never reads as a passed one.
-- **Structural-break detection doesn't exist**, so a candidate failing out-of-time can only be flagged, not diagnosed.
+One gap you'll notice while using it: **`expert_review` is always `SKIPPED`.** It needs a researcher, and it's recorded rather than omitted so an absent test never reads as a passed one. (`alternative_source` runs whenever you pass `alternatives=` built from the concept registry — see above.)

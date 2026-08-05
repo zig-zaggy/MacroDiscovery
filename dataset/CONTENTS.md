@@ -23,6 +23,23 @@ Roughly 6.06 million (98%) carry a `released_at` date recording when the value w
 
 **FRED is excluded from any published dataset.** It aggregates ~800k series whose terms vary by originating provider, and some forbid redistribution. It is fetchable and analysable locally; the licence gate refuses to export it. Everything else is CC BY 4.0 and redistributable with attribution to the original source.
 
+## Relations: the graph's edges
+
+Alongside country-year observations, the relation store holds **directed, dated facts about country pairs** — this is what makes the knowledge graph a graph:
+
+| Kind | Rows | Source | What it is |
+| --- | ---: | --- | --- |
+| `trades_with` | ~360,000+ | [UN Comtrade](https://comtrade.un.org/) | Bilateral goods flows 2015–2022, both reporting sides kept (`reported_by` records which side said so) |
+| `migrates_to` | 197,402 | [UN DESA IMS 2024](https://www.un.org/development/desa/pd/content/international-migrant-stock) | Migrant stocks by origin and destination, 1990–2024 (5-year steps), CC BY 3.0 IGO |
+| `remits_to` | 10,227 | [World Bank KNOMAD](https://www.knomad.org/) | Bilateral remittance estimates 2021, USD millions, CC BY 4.0 |
+| `distance` | 46,600+ | [CEPII Gravity](https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=8) | Great-circle km per pair (Etalab 2.0) |
+| `adjacent_to`, `shares_language`, `colonial_tie` | 8,000+ | CEPII Gravity | Contiguity, common official language, colonial ties |
+| `member_of` | 8,000+ | curated + CEPII | EU, euro area, OPEC, OECD accession histories (hand-curated, verified); WTO membership per country-year (from Gravity) |
+
+Comtrade rows are cacheable and analysable locally but excluded from any published dataset (restricted licence); the rest of the edge kinds are redistributable with attribution.
+
+Derived from these edges, back into the observation store: 10 network-position indicators (`NET.TRADE.*`: strength, degree, eigenvector and betweenness centrality, concentration, community) and two spatial lags (`NET.TRADE.PARTNER_GROWTH`, `NET.TRADE.PARTNER_GDPPC` — export-weighted partner GDP growth and income level, the spillover channel as an ordinary variable).
+
 ## By domain layer
 
 All ten layers from the architecture have real coverage:
@@ -106,6 +123,13 @@ macrodiscovery curate                     # build the indicator registry
 macrodiscovery ingest --via-csv --resume  # World Bank (~1,000 indicators, slow: throttled)
 macrodiscovery ingest-bulk                # OWID, Ember, Penn World Table
 macrodiscovery ingest-fred                # FRED (needs a free API key)
+macrodiscovery ingest-trade --start 2015 --end 2022 --both-directions --resume  # Comtrade (hours; resumable)
+macrodiscovery memberships                # curated EU/EMU/OPEC/OECD member-years
+macrodiscovery ingest-gravity             # CEPII distance/contiguity/language/colony + WTO
+macrodiscovery ingest-bilateral           # KNOMAD remittances + UN DESA migrant stocks
+macrodiscovery network --write            # derive NET.TRADE.* position indicators
+macrodiscovery spatial --write            # derive trade-weighted partner indicators
+macrodiscovery validate --write           # check curation metadata against the data
 macrodiscovery export                     # write this dataset
 ```
 
@@ -122,4 +146,8 @@ If you use data produced by this code, cite the **original sources**, not this r
 - Our World in Data, CO₂ and Greenhouse Gas Emissions dataset (CC BY 4.0)
 - Ember, Yearly Electricity Data (CC BY 4.0)
 - Penn World Table 10.01 — Feenstra, Inklaar & Timmer (2015) (CC BY 4.0)
+- CEPII Gravity V202211 — Conte, Cotterlaz & Mayer (2022), CEPII WP 2022-05 (Etalab 2.0)
+- United Nations DESA, Population Division — International Migrant Stock 2024 (CC BY 3.0 IGO)
+- World Bank / KNOMAD, Bilateral Remittance Estimates (CC BY 4.0)
 - Federal Reserve Bank of St. Louis, FRED (local use only)
+- UN Comtrade (local use only)

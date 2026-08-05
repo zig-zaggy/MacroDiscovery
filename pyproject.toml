@@ -28,6 +28,8 @@ dependencies = [
     # Change-point detection for the structural-breaks module. Small, pure
     # scientific dependency; the out_of_time diagnosis points at this module.
     "ruptures>=1.1",
+    # UN DESA publishes the bilateral migrant-stock matrix as xlsx.
+    "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]

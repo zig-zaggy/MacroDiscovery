@@ -135,6 +135,28 @@ LICENSES: dict[SourceId, SourceLicense] = {
         ),
         note="Etalab 2.0 permits reuse and redistribution with attribution.",
     ),
+    SourceId("knomad_remittances"): SourceLicense(
+        source=SourceId("knomad_remittances"),
+        name="CC BY 4.0 (World Bank Data360)",
+        url="https://datacatalog.worldbank.org/public-licenses",
+        redistribution=Redistribution.PERMITTED,
+        attribution=(
+            "World Bank / KNOMAD Bilateral Remittance Estimates, via Data360 "
+            "(CC BY 4.0)"
+        ),
+        note="KNOMAD estimates are World Bank datasets under the open data "
+        "licence; estimates, not transactions -- see methodology.",
+    ),
+    SourceId("undesa_migrant_stock"): SourceLicense(
+        source=SourceId("undesa_migrant_stock"),
+        name="CC BY 3.0 IGO",
+        url="https://www.un.org/development/desa/pd/content/international-migrant-stock",
+        redistribution=Redistribution.PERMITTED,
+        attribution=(
+            "United Nations DESA, Population Division. International Migrant "
+            "Stock 2024 (POP/DB/MIG/Stock/Rev.2024), CC BY 3.0 IGO"
+        ),
+    ),
     SourceId("curated_memberships"): SourceLicense(
         source=SourceId("curated_memberships"),
         name="Public record (hand-curated)",

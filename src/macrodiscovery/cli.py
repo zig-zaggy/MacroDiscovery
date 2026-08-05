@@ -354,6 +354,49 @@ def cmd_network(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest_bilateral(args: argparse.Namespace) -> int:
+    """Ingest bilateral remittances (KNOMAD) and migrant stocks (UN DESA)."""
+    from .graph.relations import RelationStore
+    from .harmonize.bilateral import MigrantStockHarmonizer, RemittancesHarmonizer
+    from .sources.bilateral import KnomadRemittancesSource, UNDESAMigrantStockSource
+    from .sources.comtrade import ComtradeSource
+
+    root = Path(args.data)
+    cache, _, reg_dir = _paths(root)
+    ent_path = reg_dir / "entities.json"
+    if not ent_path.exists():
+        print("No entity registry. Run `macrodiscovery ingest` first.")
+        return 1
+    entities = EntityRegistry.load(ent_path)
+    relations = RelationStore(root / "relations")
+
+    if args.what in ("remittances", "all"):
+        print("Fetching KNOMAD bilateral remittances (Data360 API) ...", flush=True)
+        src = KnomadRemittancesSource(cache, offline=args.offline)
+        h = RemittancesHarmonizer(entities)
+        rels = h.harmonize(src.rows())
+        print(f"  {h.stats.summary()}")
+        if rels:
+            n = relations.write(rels, overwrite=True)
+            print(f"  {n:,} remits_to relations stored")
+
+    if args.what in ("migration", "all"):
+        print("Fetching UN DESA migrant stocks (6 MB xlsx) ...", flush=True)
+        src = UNDESAMigrantStockSource(cache, offline=args.offline)
+        # UN location codes are M49 numerics -- the same system Comtrade
+        # uses, so its cached reference tables provide the mapping.
+        m49 = ComtradeSource(cache, offline=True).code_to_iso3()
+        h = MigrantStockHarmonizer(entities, m49)
+        rels = h.harmonize(src)
+        print(f"  {h.stats.summary()}")
+        if rels:
+            n = relations.write(rels, overwrite=True)
+            print(f"  {n:,} migrates_to relations stored")
+
+    print(f"Relation store version: {relations.dataset_version()}")
+    return 0
+
+
 def cmd_ingest_gravity(args: argparse.Namespace) -> int:
     """Ingest CEPII Gravity: distance/contiguity/language/colony + WTO years."""
     from .graph.relations import RelationStore
@@ -723,6 +766,15 @@ def main(argv: list[str] | None = None) -> int:
     net.add_argument("--limit", type=int, default=6)
     net.add_argument("--write", action="store_true", help="store derived indicators")
     net.set_defaults(func=cmd_network)
+
+    bil = sub.add_parser(
+        "ingest-bilateral",
+        help="ingest bilateral remittances (KNOMAD) and migrant stocks (UN DESA)",
+    )
+    bil.add_argument("--what", choices=["remittances", "migration", "all"],
+                     default="all")
+    bil.add_argument("--offline", action="store_true", help="cache only, no network")
+    bil.set_defaults(func=cmd_ingest_bilateral)
 
     grv = sub.add_parser(
         "ingest-gravity",
