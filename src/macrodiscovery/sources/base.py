@@ -62,7 +62,7 @@ def _ssl_context() -> ssl.SSLContext:
 SSL_CONTEXT = _ssl_context()
 
 # Some hosts reject the default urllib agent outright.
-USER_AGENT = "MacroDiscovery/0.1 (research; +https://github.com/zig-zaggy/MacroDiscovery)"
+USER_AGENT = "MacroDiscovery/0.1 (research; +https://github.com/sdg-labs/MacroDiscovery)"
 
 
 class DataSource(ABC):
