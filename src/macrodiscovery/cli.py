@@ -300,6 +300,60 @@ def cmd_ingest_trade(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_network(args: argparse.Namespace) -> int:
+    """Compute network position and write derived indicators back."""
+    import pandas as pd
+
+    from .graph.relations import RelationStore
+    from .modules.base import GraphSlice, RunContext, Scope
+    from .modules.network import NetworkAnalysis, NetworkConfig
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    relations = RelationStore(root / "relations")
+
+    module = NetworkAnalysis(
+        relations,
+        NetworkConfig(start=args.start, end=args.end, reconcile=args.reconcile),
+    )
+    empty = GraphSlice(
+        panel=pd.DataFrame(), indicators={}, dataset_version="",
+        scope=Scope((), args.start or 0, args.end or 0),
+    )
+    print("Computing network metrics ...", flush=True)
+    result = module.run(empty, RunContext(seed=args.seed))
+    if result.failed:
+        print(f"FAILED: {result.failed}")
+        return 1
+
+    print(result.summary())
+    for note in result.notes:
+        print(f"  {note}")
+    for ev in result.evidence[: args.limit]:
+        print(f"\n  {ev.claim}")
+
+    if args.write and module.output:
+        store.write(module.output.observations)
+        ind_path = reg_dir / "indicators.json"
+        registry = (
+            IndicatorRegistry.load(ind_path) if ind_path.exists()
+            else IndicatorRegistry.seeded()
+        )
+        for ind in module.output.indicators:
+            registry.add(ind)
+        registry.save(ind_path)
+        print(
+            f"\nWrote {len(module.output.observations):,} derived observations "
+            f"and {len(module.output.indicators)} indicators"
+        )
+    elif module.output:
+        print(
+            f"\nDry run: {len(module.output.observations):,} observations ready. "
+            f"Pass --write to store them."
+        )
+    return 0
+
+
 def cmd_curate(args: argparse.Namespace) -> int:
     """Build the indicator registry from a source catalog."""
     from .registry.promote import build_registry, review_queue
@@ -525,6 +579,15 @@ def main(argv: list[str] | None = None) -> int:
                      help="skip reporter-years already stored")
     trd.add_argument("--offline", action="store_true")
     trd.set_defaults(func=cmd_ingest_trade)
+
+    net = sub.add_parser("network", help="compute trade-network position")
+    net.add_argument("--start", type=int, default=None)
+    net.add_argument("--end", type=int, default=None)
+    net.add_argument("--reconcile", default="reporter", choices=["reporter", "max", "mean"])
+    net.add_argument("--seed", type=int, default=0)
+    net.add_argument("--limit", type=int, default=6)
+    net.add_argument("--write", action="store_true", help="store derived indicators")
+    net.set_defaults(func=cmd_network)
 
     cur = sub.add_parser("curate", help="build the indicator registry from a source catalog")
     cur.add_argument("--offline", action="store_true", help="cache only, no network")
