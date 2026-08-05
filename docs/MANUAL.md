@@ -15,17 +15,23 @@ pytest                            # 221 tests
 
 ### VS Code
 
-`.vscode/settings.json` is committed and does three things: points at `.venv`, activates it in every new terminal, and enables pytest in the Testing panel.
+`.vscode/settings.json` is committed and does four things: points at `.venv`, adds a **PowerShell (.venv)** terminal profile that activates it explicitly, enables pytest in the Testing panel, and stops the file watcher scanning `data/`.
 
-**Reload the window after a fresh clone** (Ctrl+Shift+P → *Developer: Reload Window*) — the Python extension picks up the interpreter on load, so a terminal opened before it initialises won't be activated.
+**Reload the window after pulling** (Ctrl+Shift+P → *Developer: Reload Window*), then open a new terminal. You should see `(.venv)` in the prompt.
 
-If a terminal still shows no `(.venv)` prefix, it's almost always PowerShell's execution policy blocking the activation script. Run once:
+The explicit terminal profile exists because the Python extension's own auto-activation is unreliable on Windows PowerShell — it races terminal creation and skips silently when the interpreter came from a settings file rather than being picked interactively. The profile runs `Activate.ps1` before handing over the prompt, so it cannot be missed.
 
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
+If a terminal still comes up unactivated:
 
-Or sidestep it entirely by using `.venv\Scripts\python.exe` explicitly. To check which interpreter you're on:
+1. **Check the profile is being used.** The terminal dropdown (the `∨` beside `+`) should list *PowerShell (.venv)*. Pick it explicitly if a stale default is winning.
+2. **Check the execution policy.** `Get-ExecutionPolicy -Scope CurrentUser` must not be `Restricted`; if it is, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+3. **Activate by hand** — the profile just automates this:
+   ```powershell
+   .venv\Scripts\Activate.ps1
+   ```
+4. **Skip activation entirely.** Nothing requires it; `.venv\Scripts\python.exe` works from any shell, and that is what every command in this manual falls back to.
+
+To confirm which interpreter you are on:
 
 ```python
 import sys; print(sys.prefix)   # should end in .venv

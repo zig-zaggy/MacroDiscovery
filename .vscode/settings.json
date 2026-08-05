@@ -1,10 +1,28 @@
 {
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
 
-  // Activate .venv in every new integrated terminal, so `python` and
-  // `macrodiscovery` resolve without typing the full path.
+  // Ask the Python extension to activate .venv in new terminals.
   "python.terminal.activateEnvironment": true,
   "python.terminal.activateEnvInCurrentTerminal": true,
+
+  // ...and do it deterministically, because the extension's auto-activation is
+  // unreliable on Windows PowerShell: it races terminal creation, and skips
+  // silently when the interpreter came from a settings file rather than being
+  // picked interactively. This profile activates before handing over the
+  // prompt, so a new terminal is always in the venv.
+  "terminal.integrated.defaultProfile.windows": "PowerShell (.venv)",
+  "terminal.integrated.profiles.windows": {
+    "PowerShell (.venv)": {
+      "source": "PowerShell",
+      "args": [
+        "-NoExit",
+        "-Command",
+        "& '${workspaceFolder}\\.venv\\Scripts\\Activate.ps1'"
+      ],
+      "icon": "snake"
+    },
+    "PowerShell (plain)": { "source": "PowerShell" }
+  },
 
   "python.testing.pytestEnabled": true,
   "python.testing.unittestEnabled": false,
