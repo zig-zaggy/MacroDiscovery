@@ -200,15 +200,25 @@ class ExhaustiveBackend:
         return pareto_front(results), evaluated
 
 
-def pareto_front(expressions: Sequence[Expression]) -> list[Expression]:
+def pareto_front(
+    expressions: Sequence[Expression], *, min_fit: float = 0.0
+) -> list[Expression]:
     """Keep expressions not dominated on both accuracy and complexity.
 
     The goal is never the best-fitting expression: it is the simplest one that
     fits well enough. An expression beaten by something both simpler and more
     accurate has nothing to offer.
+
+    `min_fit` excludes expressions with no explanatory power *before* the front
+    is computed, and that ordering matters. A genetic search emits bare
+    constants, which are complexity-1 and therefore undominated -- so a
+    negative-R2 constant claims the front's first rung and hides the simplest
+    expression that actually explains something. Filtering afterwards leaves a
+    front with a hole in it rather than a shorter front.
     """
+    usable = [e for e in expressions if np.isfinite(e.fit) and e.fit > min_fit]
     best: list[Expression] = []
-    for e in sorted(expressions, key=lambda x: (x.complexity, -x.fit)):
+    for e in sorted(usable, key=lambda x: (x.complexity, -x.fit)):
         if not best or e.fit > best[-1].fit + 1e-12:
             best.append(e)
     return best

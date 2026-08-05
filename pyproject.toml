@@ -21,6 +21,10 @@ dependencies = [
     "pandas>=2.0",
     "pyarrow>=15.0",
     "scipy>=1.11",
+    # Figures. The viz package is part of the framework, not an optional
+    # extra: a discovery run that cannot show its Pareto front or its
+    # gauntlet record is much harder to review.
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]

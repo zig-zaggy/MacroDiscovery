@@ -58,3 +58,6 @@ dist/
 # public docs read like a private todo list.
 notes/
 *.local.md
+# Generated figures. Regenerable from examples/figures/*.py, and committing
+# rendered output means every restyle shows up as a binary diff.
+figures/
