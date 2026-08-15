@@ -96,7 +96,7 @@ New to the project? Read in this order:
 
 ## Scope discipline
 
-Two failure modes would make this project worthless, and the design guards against both:
+Two major types of failures would make this project worthless, and the design guards against both:
 
 **Producing confident nonsense.** With thousands of indicators and a search over functional forms, spurious relationships are not a risk - they are a certainty. Every candidate relationship passes through the validation framework in `docs/specs/validation.md` before it is ever called a hypothesis, and results carry the multiple-comparisons context needed to interpret them.
 
