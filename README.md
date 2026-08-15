@@ -8,7 +8,7 @@ MacroDiscovery generates **candidate relationships worthy of theoretical and emp
 
 ## Two modes
 
-**Exploratory** - no question needed. Sweep a scoped slice of the graph, search for relationships, put every candidate through the validation gauntlet, and report what survives with its full provenance and search-size context. Runs unattended, and is useful on its own.
+**Exploratory** - no question needed. Sweep a scoped slice of the graph, search for relationships, put every candidate through the validation framework, and report what survives with its full provenance and search-size context. Runs unattended, and is useful on its own.
 
 **Question-driven** - the longer-term goal. A researcher asks *"Why has productivity growth slowed since 2005?"*, and the platform tests the premise (was there a 2005 break, and where?), builds the country/sector network, runs symbolic regression and causal discovery, finds structural breaks, searches the literature, then generates **competing hypotheses** and ranks them on predictive ability, robustness, theoretical plausibility, and novelty.
 
@@ -16,7 +16,7 @@ The second is the first with a scope filter, a premise test, and a synthesis sta
 
 ## Build order: computation first, language last
 
-Phase 1 is **all the data** - a wide sweep across all ten domain layers from free sources, including bilateral trade and financial flows so the graph has real edges from the start. Then the hypothesis engine and validation gauntlet, network analysis, the remaining modules, and orchestration.
+Phase 1 is **all the data** - a wide sweep across all ten domain layers from free sources, including bilateral trade and financial flows so the graph has real edges from the start. Then the hypothesis engine and validation framework, network analysis, the remaining modules, and orchestration.
 
 An LLM layer comes **last, and is optional** ([ADR-0007](docs/adr/0007-computation-before-language.md)). Every number, ranking, and validation result is computed without one. The language layer makes output readable and questions easier to pose; it produces no finding. Removing it must leave a fully functional platform - that is the test of whether the ordering held. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
@@ -32,11 +32,11 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 ## Status
 
-**Phases 1–3 working.** Data acquisition, the hypothesis engine, the validation gauntlet, and network analysis.
+**Phases 1–3 working.** Data acquisition, the hypothesis engine, the validation framework, and network analysis.
 
 **6.2 million observations** across 1,074 indicators and 219 countries (1750–2026), plus **181,649 bilateral trade relations** across 209 countries (2015–2022), from seven free sources - see [`dataset/CONTENTS.md`](dataset/CONTENTS.md). The data files are not committed (large, and the redistribution decision is open); the commands below reproduce them.
 
-Two of eight analytical modules are built: **symbolic regression** (pluggable backends, dimensional and identity filtering) and **network analysis** (ten trade-network metrics written back as ordinary indicators). Every candidate faces the falsification gauntlet before it can be called a hypothesis. 221 tests.
+Two of eight analytical modules are built: **symbolic regression** (pluggable backends, dimensional and identity filtering) and **network analysis** (ten trade-network metrics written back as ordinary indicators). Every candidate faces the falsification framework before it can be called a hypothesis. 221 tests.
 
 Still specified but not built: causal discovery, Bayesian modelling, agent-based simulation, time-series and structural breaks, literature retrieval, and orchestration.
 
@@ -77,7 +77,7 @@ FRED needs a free key from [fredaccount.stlouisfed.org/apikeys](https://fredacco
 | [`docs/specs/knowledge-graph.md`](docs/specs/knowledge-graph.md) | Temporal knowledge graph: node/edge types, storage, queries |
 | [`docs/specs/module-contract.md`](docs/specs/module-contract.md) | The `AnalyticalModule` interface every analysis plugs into |
 | [`docs/specs/hypothesis-engine.md`](docs/specs/hypothesis-engine.md) | Symbolic regression: the first module, and its pluggable backends |
-| [`docs/specs/validation.md`](docs/specs/validation.md) | The falsification gauntlet every hypothesis must survive |
+| [`docs/specs/validation.md`](docs/specs/validation.md) | The falsification framework every hypothesis must survive |
 | [`docs/specs/data-sources.md`](docs/specs/data-sources.md) | World Bank WDI, FRED, and OWID connectors |
 | [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md) | Exploratory sweeps, and the question-driven "AI scientist" target |
 | [`docs/specs/market-data.md`](docs/specs/market-data.md) | Daily OHLCVT: instruments as entities, frequency alignment |
@@ -98,7 +98,7 @@ New to the project? Read in this order:
 
 Two failure modes would make this project worthless, and the design guards against both:
 
-**Producing confident nonsense.** With thousands of indicators and a search over functional forms, spurious relationships are not a risk - they are a certainty. Every candidate relationship passes through the validation gauntlet in `docs/specs/validation.md` before it is ever called a hypothesis, and results carry the multiple-comparisons context needed to interpret them.
+**Producing confident nonsense.** With thousands of indicators and a search over functional forms, spurious relationships are not a risk - they are a certainty. Every candidate relationship passes through the validation framework in `docs/specs/validation.md` before it is ever called a hypothesis, and results carry the multiple-comparisons context needed to interpret them.
 
 **Producing unfalsifiable claims.** A hypothesis that cannot fail a test is not a scientific output. Every hypothesis records, at the moment it is proposed, what evidence would refute it.
 
