@@ -411,6 +411,7 @@ def benchmark(
     tree: Node, panel: pd.DataFrame, target: str, variables: Sequence[str],
     *, coefficients: tuple[float, float] = (1.0, 0.0),
     revision_state: str = "latest-revision",
+    min_gain: float = 0.05, min_abs_gain: float = 0.005,
 ) -> TestResult:
     """Compare against baselines we already had.
 
@@ -444,11 +445,35 @@ def benchmark(
 
     best_name = max(baselines, key=lambda k: baselines[k])
     best = baselines[best_name]
-    outcome = Outcome.PASSED if observed > best else Outcome.FAILED
+    # "Beats the baseline" requires a margin, learned the honest way: the
+    # first exploratory sweep promoted candidates at R2=0.9991 against a
+    # baseline of 0.9990 -- a fourth-decimal edge on a near-unit-root series,
+    # not a finding. Two margins, both required:
+    #
+    # * RELATIVE: the candidate must explain at least `min_gain` of the
+    #   variance the best baseline leaves unexplained. Scale-free, so a gain
+    #   from 0.25 to 0.29 (5.4% of the remainder) and one from 0.90 to 0.95
+    #   (50%) are judged on the same footing.
+    # * ABSOLUTE: the gain must also be at least `min_abs_gain` in raw R2,
+    #   which is what stops "15% of a residual of 0.001" from counting.
+    absolute_gain = observed - best
+    remaining = 1.0 - best
+    relative_gain = absolute_gain / remaining if remaining > 1e-9 else 0.0
+    passed = relative_gain >= min_gain and absolute_gain >= min_abs_gain
+    outcome = Outcome.PASSED if passed else Outcome.FAILED
     return TestResult(
         "benchmark", outcome, observed, best,
-        f"R2={observed:.3f} vs best baseline {best_name}={best:.3f}",
-        {"baselines": baselines, "revision_state": revision_state},
+        f"R2={observed:.3f} vs best baseline {best_name}={best:.3f} "
+        f"(gain {absolute_gain:+.4f}, {relative_gain:.0%} of what it left "
+        f"unexplained)",
+        {
+            "baselines": baselines,
+            "revision_state": revision_state,
+            "absolute_gain": absolute_gain,
+            "relative_gain": relative_gain,
+            "min_gain": min_gain,
+            "min_abs_gain": min_abs_gain,
+        },
     )
 
 

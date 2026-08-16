@@ -354,6 +354,43 @@ def cmd_network(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_discover(args: argparse.Namespace) -> int:
+    """Run an unattended exploratory sweep: search, validate, report."""
+    from .orchestrate import SweepConfig, explore, render
+    from .types import Layer
+
+    root = Path(args.data)
+    _, store, reg_dir = _paths(root)
+    registry = IndicatorRegistry.load(reg_dir / "indicators.json")
+
+    layers: tuple[Layer, ...] = ()
+    if args.layers:
+        try:
+            layers = tuple(Layer[name.upper()] for name in args.layers)
+        except KeyError as exc:
+            print(f"Unknown layer {exc}; choose from "
+                  f"{', '.join(l.name.lower() for l in Layer)}")
+            return 1
+
+    config = SweepConfig(
+        layers=layers,
+        start=args.start, end=args.end,
+        max_targets=args.max_targets,
+        max_candidates=args.max_candidates,
+        backend=args.backend,
+        permutations=args.permutations,
+        seed=args.seed,
+    )
+    report = explore(store, registry, config,
+                     progress=lambda msg: print(msg, flush=True))
+    print()
+    print(render(report))
+    if args.write_report:
+        path = report.save(root / "runs")
+        print(f"\nFull report written to {path}")
+    return 0
+
+
 def cmd_ingest_bilateral(args: argparse.Namespace) -> int:
     """Ingest bilateral remittances (KNOMAD) and migrant stocks (UN DESA)."""
     from .graph.relations import RelationStore
@@ -766,6 +803,24 @@ def main(argv: list[str] | None = None) -> int:
     net.add_argument("--limit", type=int, default=6)
     net.add_argument("--write", action="store_true", help="store derived indicators")
     net.set_defaults(func=cmd_network)
+
+    dsc = sub.add_parser(
+        "discover",
+        help="unattended exploratory sweep: pick targets by coverage, "
+             "search, validate, report survivors",
+    )
+    dsc.add_argument("--layers", nargs="*", default=None,
+                     help="restrict targets to these domain layers")
+    dsc.add_argument("--start", type=int, default=2000)
+    dsc.add_argument("--end", type=int, default=2022)
+    dsc.add_argument("--max-targets", type=int, default=8)
+    dsc.add_argument("--max-candidates", type=int, default=6)
+    dsc.add_argument("--backend", default="auto")
+    dsc.add_argument("--permutations", type=int, default=200)
+    dsc.add_argument("--seed", type=int, default=0)
+    dsc.add_argument("--write-report", action="store_true",
+                     help="write the full JSON report to data/runs/")
+    dsc.set_defaults(func=cmd_discover)
 
     bil = sub.add_parser(
         "ingest-bilateral",

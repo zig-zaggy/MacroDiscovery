@@ -230,6 +230,66 @@ class ObservationStore:
             if p.is_dir()
         )
 
+    def coverage(
+        self,
+        indicators: Sequence[str] | None = None,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+        with_variation: bool = False,
+    ) -> pd.DataFrame:
+        """Entity and year counts per indicator, cheaply.
+
+        Reads only the entity/year columns (plus values when
+        `with_variation`), so ranking hundreds of indicators does not load
+        provenance. Columns: indicator, entities, years, rows, and optionally
+        `variation` -- the median across entities of the within-entity
+        standard deviation of year-over-year fractional changes. Near zero
+        means the series barely moves (land area, definitional constants):
+        an autoregressive term explains such a series almost entirely, and
+        anything "discovered" on top of it is a refinement of persistence.
+        Damaged partitions are skipped, as `read` skips them.
+        """
+        wanted = list(indicators) if indicators else self.indicators()
+        columns = ["entity", "year", "frequency"] + (
+            ["value"] if with_variation else []
+        )
+        rows = []
+        for ind in wanted:
+            path = self._path(ind)
+            if not path.exists():
+                continue
+            try:
+                df = pd.read_parquet(path, columns=columns)
+            except Exception:  # noqa: BLE001 - damaged partition; read() warns too
+                continue
+            df = df[df["frequency"] == "A"]
+            if start is not None:
+                df = df[df["year"] >= start]
+            if end is not None:
+                df = df[df["year"] <= end]
+            if df.empty:
+                continue
+            row: dict[str, object] = {
+                "indicator": ind,
+                "entities": int(df["entity"].nunique()),
+                "years": int(df["year"].nunique()),
+                "rows": len(df),
+            }
+            if with_variation:
+                per_entity = (
+                    df.sort_values("year")
+                    .groupby("entity")["value"]
+                    .apply(lambda s: float(s.pct_change().std()) if len(s) > 2
+                           else float("nan"))
+                )
+                row["variation"] = float(per_entity.median())
+            rows.append(row)
+        out_columns = ["indicator", "entities", "years", "rows"] + (
+            ["variation"] if with_variation else []
+        )
+        return pd.DataFrame(rows, columns=out_columns)
+
     def read(
         self,
         indicators: Sequence[str] | None = None,
