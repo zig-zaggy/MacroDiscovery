@@ -38,11 +38,11 @@ from typing import Any
 
 from ..graph.slice import SliceError, build_slice
 from ..graph.store import ObservationStore
-from ..modules.base import CandidateRelationship, RunContext
+from ..modules.base import CandidateRelationship, RunContext, Transform
 from ..modules.symbolic import EngineConfig, HypothesisEngine
 from ..registry.concepts import swap_map
 from ..registry.indicators import IndicatorRegistry
-from ..types import IndicatorId, Layer
+from ..types import Indicator, IndicatorId, Layer, Stationarity
 from ..validation.gauntlet import (
     Outcome,
     ValidationRecord,
@@ -61,6 +61,10 @@ class SweepConfig:
     layers: tuple[Layer, ...] = ()      # Empty = every layer
     start: int = 2000
     end: int = 2022
+    # "levels" fits series as stored; "growth" transforms each variable by
+    # its own metadata (see growth_transforms) so the search runs where the
+    # levels sweep showed nothing lives: the changes, not the stocks.
+    mode: str = "levels"
     max_targets: int = 8
     max_candidates: int = 6             # Pool size per target, by coverage
     min_entities: int = 60              # Floor for an indicator to participate
@@ -162,6 +166,7 @@ class SweepReport:
             "seconds": round(self.seconds, 1),
             "config": {
                 "layers": [layer.name for layer in self.config.layers],
+                "mode": self.config.mode,
                 "start": self.config.start,
                 "end": self.config.end,
                 "max_targets": self.config.max_targets,
@@ -186,6 +191,52 @@ class SweepReport:
             json.dumps(self.to_json(), indent=2, default=str), encoding="utf-8"
         )
         return path
+
+
+# Unit dimensions whose values are positive magnitudes, where a growth rate
+# (log-difference) is meaningful. Ratios, indexes and rates fall back to
+# plain differences: they can be zero or negative, and log of either is a
+# dropped row pretending to be a transformation.
+_LOGGABLE_DIMENSIONS = {
+    "count", "currency", "energy", "mass", "area",
+    "count/person", "currency/person", "energy/person", "mass/person",
+}
+
+
+def growth_transforms(
+    indicators: dict[str, Indicator | None],
+) -> dict[str, Transform]:
+    """Per-variable transforms for growth mode, decided by metadata.
+
+    The levels sweep's verdict was that persistence dominates stocks; the
+    economically interesting structure lives in changes. But "take growth of
+    everything" would mangle the variables that are ALREADY rates -- the
+    growth of an unemployment rate is a strange object. So each variable
+    gets the transform its own registry entry implies:
+
+    * trending magnitudes (GDP, population, emissions) -> log-difference,
+      i.e. growth rates;
+    * trending ratios and indexes (trade openness, rural share) -> plain
+      difference, since they can touch zero or run negative;
+    * typically-stationary series (inflation, growth rates, unemployment)
+      -> left in levels, because they already are the change.
+
+    UNKNOWN stationarity is treated as trending: differencing a stationary
+    series wastes information, but fitting a trending one in levels
+    manufactures spurious fits -- the costlier mistake.
+    """
+    out: dict[str, Transform] = {}
+    for name, ind in indicators.items():
+        if ind is None:
+            out[name] = Transform.DIFFERENCE
+            continue
+        if ind.stationarity_prior is Stationarity.TYPICALLY_STATIONARY:
+            out[name] = Transform.LEVELS
+        elif ind.unit is not None and ind.unit.dimension in _LOGGABLE_DIMENSIONS:
+            out[name] = Transform.LOG_DIFFERENCE
+        else:
+            out[name] = Transform.DIFFERENCE
+    return out
 
 
 def rank_targets(
@@ -298,10 +349,16 @@ def explore(
             continue
 
         lags = {target: (1,)} if config.include_target_lag else {}
+        variable_transforms: dict[str, Transform] = {}
+        if config.mode == "growth":
+            variable_transforms = growth_transforms({
+                name: registry.get(name) for name in (target, *pool)
+            })
         engine = HypothesisEngine(EngineConfig(
             target=IndicatorId(target),
             candidates=tuple(IndicatorId(c) for c in pool),
             backend=config.backend,
+            variable_transforms=variable_transforms,
             lags=lags,
         ))
         result = engine.run(sl, RunContext(seed=config.seed))
@@ -342,9 +399,10 @@ def render(report: SweepReport) -> str:
     """The report as terminal-readable text."""
     lines = [
         f"Exploratory sweep - {report.summary()}",
-        f"Window {report.config.start}-{report.config.end} · backend "
-        f"{report.config.backend} · seed {report.config.seed} · dataset "
-        f"{report.dataset_version} · {report.seconds:.0f}s",
+        f"Window {report.config.start}-{report.config.end} · mode "
+        f"{report.config.mode} · backend {report.config.backend} · seed "
+        f"{report.config.seed} · dataset {report.dataset_version} · "
+        f"{report.seconds:.0f}s",
         "",
     ]
     if report.survivors:

@@ -105,6 +105,44 @@ class TestCandidatePool:
         assert "SP.POP.TOTL" not in pool
 
 
+class TestGrowthTransforms:
+    def _ind(self, ident: str, dimension: str, prior: Stationarity) -> Indicator:
+        return Indicator(
+            id=IndicatorId(ident), label=ident, layer=Layer.PRODUCTION,
+            curation=CurationTier.CURATED, unit=Unit(dimension),
+            aggregation_rule=AggRule.FLOW, stationarity_prior=prior,
+        )
+
+    def test_trending_magnitudes_become_growth_rates(self) -> None:
+        from macrodiscovery.modules.base import Transform
+        from macrodiscovery.orchestrate.explore import growth_transforms
+
+        out = growth_transforms({
+            "GDP": self._ind("GDP", "currency", Stationarity.TYPICALLY_TRENDING),
+        })
+        assert out["GDP"] is Transform.LOG_DIFFERENCE
+
+    def test_trending_ratios_are_differenced_not_logged(self) -> None:
+        from macrodiscovery.modules.base import Transform
+        from macrodiscovery.orchestrate.explore import growth_transforms
+
+        out = growth_transforms({
+            "OPEN": self._ind("OPEN", "ratio", Stationarity.TYPICALLY_TRENDING),
+        })
+        # A ratio can touch zero or run negative; log of either is a dropped
+        # row pretending to be a transformation.
+        assert out["OPEN"] is Transform.DIFFERENCE
+
+    def test_stationary_rates_stay_in_levels(self) -> None:
+        from macrodiscovery.modules.base import Transform
+        from macrodiscovery.orchestrate.explore import growth_transforms
+
+        out = growth_transforms({
+            "INFL": self._ind("INFL", "ratio", Stationarity.TYPICALLY_STATIONARY),
+        })
+        assert out["INFL"] is Transform.LEVELS
+
+
 class TestClassification:
     def _record(self, results: dict[str, GauntletResult]) -> ValidationRecord:
         candidate = CandidateRelationship(

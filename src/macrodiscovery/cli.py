@@ -374,6 +374,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
 
     config = SweepConfig(
         layers=layers,
+        mode=args.mode,
         start=args.start, end=args.end,
         max_targets=args.max_targets,
         max_candidates=args.max_candidates,
@@ -811,6 +812,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     dsc.add_argument("--layers", nargs="*", default=None,
                      help="restrict targets to these domain layers")
+    dsc.add_argument("--mode", choices=["levels", "growth"], default="levels",
+                     help="growth transforms each variable by its metadata: "
+                          "trending magnitudes become growth rates")
     dsc.add_argument("--start", type=int, default=2000)
     dsc.add_argument("--end", type=int, default=2022)
     dsc.add_argument("--max-targets", type=int, default=8)
