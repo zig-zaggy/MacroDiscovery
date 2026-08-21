@@ -1,6 +1,6 @@
 # MacroDiscovery
 
-An open research framework for computational macroeconomics. Its goal is augment economic theory with modern computational tools.
+An open research framework for computational macroeconomics. Its goal is to augment economic theory with modern computational tools.
 
 Many macroeconomic models are constrained by mathematical tractability and data availability. Global datasets, symbolic regression, and network science make it possible to explore new hypotheses systematically while remaining grounded in scientific validation.
 
