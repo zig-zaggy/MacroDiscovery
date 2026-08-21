@@ -347,6 +347,56 @@ class TestNetFlowWordBoundaries:
         assert check_sign(ind, pd.Series([100.0, -84.5])).passed
 
 
+class TestStationarityConsistency:
+    """A prior contradicted by the series' own trend is removed, not flipped
+    -- and never at the cost of the unit, which it says nothing about."""
+
+    def _frame(self, trend: bool) -> pd.DataFrame:
+        rows = []
+        for e in range(30):
+            for i, yr in enumerate(range(2000, 2020)):
+                value = float(i) + e if trend else float((i * 7 + e * 3) % 11)
+                rows.append({"indicator": "X", "entity": f"E{e:02d}",
+                             "year": yr, "value": value})
+        return pd.DataFrame(rows)
+
+    def _ind(self, prior: Stationarity) -> Indicator:
+        return Indicator(
+            id=IndicatorId("X"), label="Something (% of GDP)",
+            layer=Layer.HEALTH, curation=CurationTier.VALIDATED,
+            unit=RATIO, aggregation_rule=AggRule.RATE_WEIGHTED,
+            stationarity_prior=prior,
+        )
+
+    def test_trending_series_contradicts_a_stationary_prior(self) -> None:
+        from macrodiscovery.registry.validate import check_stationarity_consistent
+
+        out = check_stationarity_consistent(
+            self._ind(Stationarity.TYPICALLY_STATIONARY), self._frame(trend=True)
+        )
+        assert not out.passed
+
+    def test_matching_prior_passes(self) -> None:
+        from macrodiscovery.registry.validate import check_stationarity_consistent
+
+        out = check_stationarity_consistent(
+            self._ind(Stationarity.TYPICALLY_TRENDING), self._frame(trend=True)
+        )
+        assert out.passed
+
+    def test_contradicted_prior_is_reset_not_flipped_and_unit_survives(self) -> None:
+        reg = IndicatorRegistry([self._ind(Stationarity.TYPICALLY_STATIONARY)])
+        updated, _, records = validate_registry(reg, self._frame(trend=True))
+        entry = updated.get("X")
+        assert entry is not None
+        # The prior is removed -- UNKNOWN, not TYPICALLY_TRENDING.
+        assert entry.stationarity_prior is Stationarity.UNKNOWN
+        # The unit is untouched, and the tier is not demoted for this.
+        assert entry.unit == RATIO
+        assert entry.curation is CurationTier.VALIDATED
+        assert "stationarity" in records["X"].checks_failed
+
+
 class TestComtradeHarmonization:
     """Comtrade is the first source producing edges rather than observations."""
 

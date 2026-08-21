@@ -106,6 +106,19 @@ class ValidationRecord:
                 "fails on both held-out countries and held-out periods: it "
                 "describes the sample it was fitted on, not a general relationship"
             )
+        # One holdout failed and the other could not run: the candidate
+        # failed the only generalisation test available to it, and an absent
+        # test must never count in its favour. (Discovered the honest way: a
+        # sweep promoted candidates with out_of_country at R2=-0.47 because
+        # sparse data made out_of_time inconclusive.)
+        holdouts = [self.results.get("out_of_country"), self.results.get("out_of_time")]
+        ran = [h for h in holdouts if h is not None and h.outcome in
+               {Outcome.PASSED, Outcome.FAILED}]
+        if ran and all(h.outcome is Outcome.FAILED for h in ran) and len(ran) < 2:
+            return (
+                "failed the only generalisation test that could run; the "
+                "other was inconclusive, and an absent test is not a passed one"
+            )
         bench = self.results.get("benchmark")
         if bench and bench.outcome is Outcome.FAILED:
             return (

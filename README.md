@@ -8,7 +8,7 @@ MacroDiscovery generates **candidate relationships worthy of theoretical and emp
 
 ## Two modes
 
-**Exploratory** - no question needed. Sweep a scoped slice of the graph, search for relationships, put every candidate through the validation framework, and report what survives with its full provenance and search-size context. Runs unattended, and is useful on its own.
+**Exploratory** - no question needed. `macrodiscovery discover` selects targets from the data itself by coverage, assembles a cross-layer candidate pool for each, searches functional forms, and puts every candidate through the validation framework - reporting survivors, near misses, and refutations with full provenance and search-size context. Runs unattended. Its first result was instructive: on annual levels, nothing beats persistence plus one linear variable by a meaningful margin, and the framework says so rather than promoting fourth-decimal improvements.
 
 **Question-driven** - the longer-term goal. A researcher asks *"Why has productivity growth slowed since 2005?"*, and the platform tests the premise (was there a 2005 break, and where?), builds the country/sector network, runs symbolic regression and causal discovery, finds structural breaks, searches the literature, then generates **competing hypotheses** and ranks them on predictive ability, robustness, theoretical plausibility, and novelty.
 
@@ -32,13 +32,13 @@ These are not slogans; each has a concrete enforcement point in the design. See 
 
 ## Status
 
-**Phases 1–3 working.** Data acquisition, the hypothesis engine, the validation framework, and network analysis.
+**Phases 1–4 working.** Data acquisition, the hypothesis engine, the validation framework, network analysis, structural breaks, and unattended exploratory sweeps.
 
-**6.2 million observations** across 1,074 indicators and 219 countries (1750–2026), plus **181,649 bilateral trade relations** across 209 countries (2015–2022), from seven free sources - see [`dataset/CONTENTS.md`](dataset/CONTENTS.md). The data files are not committed (large, and the redistribution decision is open); the commands below reproduce them.
+**6.2 million observations** across 1,076 indicators and 219 countries (1750–2026), plus **667,643 relations across eight edge kinds**: bilateral trade with both reporting sides (399,442 edges, 2015–2022), migrant stocks by origin and destination (1990–2024), remittance corridors, geographic and institutional ties (distance, contiguity, common language, colonial history), and dated memberships (EU, euro area, OPEC, OECD, WTO). See [`dataset/CONTENTS.md`](dataset/CONTENTS.md). The data files are not committed (large, and the redistribution decision is open); the commands below reproduce them.
 
-Two of eight analytical modules are built: **symbolic regression** (pluggable backends, dimensional and identity filtering) and **network analysis** (ten trade-network metrics written back as ordinary indicators). Every candidate faces the falsification framework before it can be called a hypothesis. 221 tests.
+Three of eight analytical modules are built: **symbolic regression** (exhaustive, gplearn, and PySR backends; dimensional and identity filtering; per-variable transforms and lags), **network analysis** (trade-network position and trade-weighted partner conditions, written back as ordinary indicators), and **structural breaks** (change-point detection with cross-country synchrony). Cross-source concept links let the validation framework swap in an independent measurement of the same quantity and demand the relationship survive. Every candidate faces the falsification framework before it can be called a hypothesis, and the benchmark test requires a margin - a candidate must explain meaningfully more than persistence and simple baselines already do. 279 tests.
 
-Still specified but not built: causal discovery, Bayesian modelling, agent-based simulation, time-series and structural breaks, literature retrieval, and orchestration.
+Still specified but not built: causal discovery, Bayesian modelling, agent-based simulation ([spec drafted](docs/specs/agent-based-modeling.md) - mechanism evidence on the observed graph, never forecasts), literature retrieval, and question-driven orchestration.
 
 ### Setup
 
@@ -46,7 +46,7 @@ Still specified but not built: causal discovery, Bayesian modelling, agent-based
 python -m venv .venv
 .venv\Scripts\Activate.ps1        # PowerShell; use .venv/bin/activate on Unix
 pip install -e ".[dev]"
-pytest                            # 221 tests
+pytest                            # 279 tests
 ```
 
 VS Code picks up `.venv` from the committed `.vscode/settings.json`, and activates it in new terminals. Reload the window after a fresh clone. See [`docs/MANUAL.md`](docs/MANUAL.md#vs-code) if a terminal comes up unactivated.
@@ -58,10 +58,15 @@ macrodiscovery curate                    # build the indicator registry
 macrodiscovery ingest --via-csv --resume # World Bank, resumable
 macrodiscovery ingest-bulk               # OWID, Ember, Penn World Table
 macrodiscovery ingest-fred               # FRED, with real vintages (needs a key)
-macrodiscovery ingest-trade --start 2015 --end 2022 --resume  # Comtrade edges
+macrodiscovery ingest-trade --start 2015 --end 2022 --both-directions --resume  # Comtrade edges
+macrodiscovery memberships               # curated EU/euro-area/OPEC/OECD member-years
+macrodiscovery ingest-gravity            # CEPII distance, contiguity, language, WTO
+macrodiscovery ingest-bilateral          # remittances and migrant stocks
 macrodiscovery network --start 2015 --end 2022 --write        # network position
+macrodiscovery spatial --write           # trade-weighted partner indicators
+macrodiscovery validate --write          # check metadata against the data
+macrodiscovery discover --write-report   # unattended exploratory sweep
 macrodiscovery status                    # what is stored
-macrodiscovery eda --severity high       # data-quality problems
 macrodiscovery export                    # write redistributable products
 ```
 
@@ -80,6 +85,7 @@ FRED needs a free key from [fredaccount.stlouisfed.org/apikeys](https://fredacco
 | [`docs/specs/validation.md`](docs/specs/validation.md) | The falsification framework every hypothesis must survive |
 | [`docs/specs/data-sources.md`](docs/specs/data-sources.md) | World Bank WDI, FRED, and OWID connectors |
 | [`docs/specs/research-orchestration.md`](docs/specs/research-orchestration.md) | Exploratory sweeps, and the question-driven "AI scientist" target |
+| [`docs/specs/agent-based-modeling.md`](docs/specs/agent-based-modeling.md) | Draft: agent-based models as mechanism evidence on the observed graph |
 | [`docs/specs/market-data.md`](docs/specs/market-data.md) | Daily OHLCVT: instruments as entities, frequency alignment |
 | [`docs/specs/world-model.md`](docs/specs/world-model.md) | The long-horizon target: a temporal representation of the global economy |
 | [`docs/ROADMAP.md`](docs/ROADMAP.md) | Phased plan from thin slice to full framework |

@@ -277,16 +277,31 @@ class ObservationStore:
                 "rows": len(df),
             }
             if with_variation:
+                ordered = df.sort_values("year")
                 per_entity = (
-                    df.sort_values("year")
-                    .groupby("entity")["value"]
+                    ordered.groupby("entity")["value"]
                     .apply(lambda s: float(s.pct_change().std()) if len(s) > 2
                            else float("nan"))
                 )
                 row["variation"] = float(per_entity.median())
+                # Median |Spearman rho| of value against year: how
+                # monotonically the series moves through the window in a
+                # typical country. Decisions that depend on trending-ness
+                # (growth-mode transforms) read this measurement rather than
+                # the stationarity label, because labels have been caught
+                # calling electricity access "stationary".
+                trends = (
+                    ordered.groupby("entity")
+                    .apply(lambda g: abs(float(
+                        g["value"].corr(g["year"], method="spearman")
+                    )) if len(g) >= 10 and g["value"].nunique() > 2 else float("nan"),
+                    include_groups=False)
+                    .dropna()
+                )
+                row["trend"] = float(trends.median()) if len(trends) else float("nan")
             rows.append(row)
         out_columns = ["indicator", "entities", "years", "rows"] + (
-            ["variation"] if with_variation else []
+            ["variation", "trend"] if with_variation else []
         )
         return pd.DataFrame(rows, columns=out_columns)
 

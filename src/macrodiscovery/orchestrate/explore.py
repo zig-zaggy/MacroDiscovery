@@ -68,6 +68,11 @@ class SweepConfig:
     max_targets: int = 8
     max_candidates: int = 6             # Pool size per target, by coverage
     min_entities: int = 60              # Floor for an indicator to participate
+    # An indicator observed in too few years drags every joint dropna down
+    # with it, and the out-of-time holdout becomes inconclusive by
+    # construction - which, combined with a failed country holdout, used to
+    # slip candidates through. Participants need real history.
+    min_years: int = 15
     min_coverage: float = 0.5           # Slice completeness per entity
     # Targets must actually MOVE: median within-entity year-over-year
     # variation below this floor marks a near-constant (land area, slow
@@ -205,34 +210,42 @@ _LOGGABLE_DIMENSIONS = {
 
 def growth_transforms(
     indicators: dict[str, Indicator | None],
+    measured_trend: dict[str, float] | None = None,
 ) -> dict[str, Transform]:
-    """Per-variable transforms for growth mode, decided by metadata.
+    """Per-variable transforms for growth mode: measurement first, label second.
 
     The levels sweep's verdict was that persistence dominates stocks; the
     economically interesting structure lives in changes. But "take growth of
     everything" would mangle the variables that are ALREADY rates -- the
-    growth of an unemployment rate is a strange object. So each variable
-    gets the transform its own registry entry implies:
+    growth of an unemployment rate is a strange object. So:
 
-    * trending magnitudes (GDP, population, emissions) -> log-difference,
-      i.e. growth rates;
-    * trending ratios and indexes (trade openness, rural share) -> plain
-      difference, since they can touch zero or run negative;
-    * typically-stationary series (inflation, growth rates, unemployment)
-      -> left in levels, because they already are the change.
-
-    UNKNOWN stationarity is treated as trending: differencing a stationary
-    series wastes information, but fitting a trending one in levels
-    manufactures spurious fits -- the costlier mistake.
+    * a variable whose MEASURED trend is strong (median |rank corr with
+      year| >= 0.8) is transformed as trending regardless of its label --
+      the first growth sweep ran adult mortality in levels because a label
+      called it stationary while it fell for two decades everywhere, and
+      hand-curated labels are deliberately beyond machine correction, so
+      the decision reads the measurement instead;
+    * otherwise the stationarity prior decides: typically-stationary stays
+      in levels (it already is the change), anything else is trending;
+    * trending magnitudes (GDP, population) -> log-difference, i.e. growth
+      rates; trending ratios -> plain difference, since they can touch zero
+      or run negative and log of either is a dropped row.
     """
+    trend = measured_trend or {}
     out: dict[str, Transform] = {}
     for name, ind in indicators.items():
-        if ind is None:
-            out[name] = Transform.DIFFERENCE
-            continue
-        if ind.stationarity_prior is Stationarity.TYPICALLY_STATIONARY:
+        measured = trend.get(name)
+        clearly_trending = measured is not None and measured >= 0.8
+        stationary_label = (
+            ind is not None
+            and ind.stationarity_prior is Stationarity.TYPICALLY_STATIONARY
+        )
+        if stationary_label and not clearly_trending:
             out[name] = Transform.LEVELS
-        elif ind.unit is not None and ind.unit.dimension in _LOGGABLE_DIMENSIONS:
+        elif (
+            ind is not None and ind.unit is not None
+            and ind.unit.dimension in _LOGGABLE_DIMENSIONS
+        ):
             out[name] = Transform.LOG_DIFFERENCE
         else:
             out[name] = Transform.DIFFERENCE
@@ -246,14 +259,19 @@ def rank_targets(
 ) -> list[str]:
     """Targets, by the data: best-covered curated indicators in the window.
 
-    One target per concept-ish prefix family (the first two id segments), so
-    a sweep does not spend its whole budget on eight flavours of the same
+    Selection is round-robin ACROSS layers, best-covered first within each:
+    coverage alone favours whatever domain is measured most (four of six
+    targets in the first sweep were demographic, because demographers count
+    everyone), and a default sweep should survey the economy, not the
+    census. One target per concept-ish prefix family (the first two id
+    segments), so the budget is not spent on eight flavours of one
     aggregate.
     """
     searchable = {str(i.id): i for i in registry.searchable()}
     usable = coverage[
         coverage["indicator"].isin(searchable)
         & (coverage["entities"] >= config.min_entities)
+        & (coverage["years"] >= config.min_years)
     ]
     if "variation" in usable.columns:
         usable = usable[usable["variation"] >= config.min_variation]
@@ -264,16 +282,28 @@ def rank_targets(
         )]
     ranked = usable.sort_values(["entities", "years"], ascending=False)
 
+    # Queue per layer, already in coverage order. Dict insertion order means
+    # layers take turns in the order of their best-covered representative.
+    queues: dict[Layer, list[str]] = {}
+    for ident in ranked["indicator"]:
+        queues.setdefault(searchable[ident].layer, []).append(ident)
+
     out: list[str] = []
     families: set[str] = set()
-    for ident in ranked["indicator"]:
-        family = ".".join(ident.split(".")[:2])
-        if family in families:
-            continue
-        families.add(family)
-        out.append(ident)
-        if len(out) >= config.max_targets:
-            break
+    layer_cycle = list(queues)
+    while len(out) < config.max_targets and any(queues.values()):
+        for layer in layer_cycle:
+            queue = queues.get(layer, [])
+            while queue:
+                ident = queue.pop(0)
+                family = ".".join(ident.split(".")[:2])
+                if family in families:
+                    continue
+                families.add(family)
+                out.append(ident)
+                break
+            if len(out) >= config.max_targets:
+                break
     return out
 
 
@@ -289,6 +319,7 @@ def candidate_pool(
     usable = coverage[
         coverage["indicator"].isin(searchable)
         & (coverage["entities"] >= config.min_entities)
+        & (coverage["years"] >= config.min_years)
         & (coverage["indicator"] != target)
     ]
     cross = usable[usable["indicator"].map(
@@ -351,9 +382,14 @@ def explore(
         lags = {target: (1,)} if config.include_target_lag else {}
         variable_transforms: dict[str, Transform] = {}
         if config.mode == "growth":
-            variable_transforms = growth_transforms({
-                name: registry.get(name) for name in (target, *pool)
-            })
+            trend_map = (
+                dict(zip(coverage["indicator"], coverage["trend"]))
+                if "trend" in coverage.columns else {}
+            )
+            variable_transforms = growth_transforms(
+                {name: registry.get(name) for name in (target, *pool)},
+                measured_trend=trend_map,
+            )
         engine = HypothesisEngine(EngineConfig(
             target=IndicatorId(target),
             candidates=tuple(IndicatorId(c) for c in pool),

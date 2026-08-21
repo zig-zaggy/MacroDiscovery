@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import pandas as pd
 
-from ..types import CurationRecord, CurationTier, Indicator
+from ..types import CurationRecord, CurationTier, Indicator, Stationarity
 from .indicators import IndicatorRegistry
 
 # A share of a whole cannot legitimately exceed ~100. Enrolment ratios and a
@@ -178,6 +178,64 @@ CHECKS = (
     check_variation, check_finite,
 )
 
+# Checks whose failure impugns the UNIT. Only these trigger the unit strip:
+# a wrong stationarity prior says nothing about whether "% of GDP" is true.
+UNIT_CHECKS = frozenset({"unit_declared", "range_plausible", "sign"})
+
+
+def check_stationarity_consistent(
+    indicator: Indicator, frame: pd.DataFrame
+) -> CheckOutcome:
+    """A stationarity prior contradicted by the series' own trend.
+
+    Found the honest way: the growth-mode sweep transformed each variable by
+    its prior, and adult mortality -- labelled TYPICALLY_STATIONARY because
+    the label heuristic read "rate" -- sailed through untransformed while
+    trending downward for two decades in nearly every country. A wrong prior
+    does not corrupt values, but it misdirects every transform decision made
+    from metadata.
+
+    The trend statistic is the median across entities of the Spearman rank
+    correlation between value and year: robust to scale, and |rho| near 1
+    means the series moves monotonically through the window in most
+    countries. Thresholds are deliberately far apart (0.8 / 0.2) so only
+    clear contradictions fail -- a prior in the ambiguous middle is a prior
+    doing its imprecise job, not a wrong claim.
+    """
+    prior = indicator.stationarity_prior
+    if prior not in {Stationarity.TYPICALLY_STATIONARY, Stationarity.TYPICALLY_TRENDING}:
+        return CheckOutcome("stationarity", True, "no specific prior claimed")
+    if not {"entity", "year", "value"} <= set(frame.columns):
+        return CheckOutcome("stationarity", True, "no panel structure to test against")
+
+    per_entity = []
+    for _, grp in frame.groupby("entity"):
+        if len(grp) < 10 or grp["value"].nunique() < 3:
+            continue
+        rho = grp["value"].corr(grp["year"], method="spearman")
+        if pd.notna(rho):
+            per_entity.append(abs(float(rho)))
+    if len(per_entity) < 20:
+        return CheckOutcome(
+            "stationarity", True,
+            f"only {len(per_entity)} entities with enough history to judge",
+        )
+    typical = float(pd.Series(per_entity).median())
+
+    if prior is Stationarity.TYPICALLY_STATIONARY and typical >= 0.8:
+        return CheckOutcome(
+            "stationarity", False,
+            f"labelled stationary but median |rank corr with year| is "
+            f"{typical:.2f} across {len(per_entity)} entities: it trends",
+        )
+    if prior is Stationarity.TYPICALLY_TRENDING and typical <= 0.2:
+        return CheckOutcome(
+            "stationarity", False,
+            f"labelled trending but median |rank corr with year| is "
+            f"{typical:.2f} across {len(per_entity)} entities: it does not",
+        )
+    return CheckOutcome("stationarity", True, f"median |rank corr| {typical:.2f}")
+
 
 @dataclass
 class ValidationReport:
@@ -197,11 +255,18 @@ class ValidationReport:
 
 
 def validate_indicator(
-    indicator: Indicator, values: pd.Series, entities: int
+    indicator: Indicator, values: pd.Series, entities: int,
+    frame: pd.DataFrame | None = None,
 ) -> tuple[CurationTier, list[CheckOutcome]]:
-    """Run every check and decide the tier."""
+    """Run every check and decide the tier.
+
+    `frame` (entity/year/value) enables the panel-structure checks; without
+    it they are skipped rather than guessed at.
+    """
     outcomes = [c(indicator, values) for c in CHECKS]
     outcomes.append(check_coverage(indicator, values, entities))
+    if frame is not None:
+        outcomes.append(check_stationarity_consistent(indicator, frame))
 
     if indicator.curation is CurationTier.CURATED:
         # Hand curation is the ground truth the proposer is measured against,
@@ -210,8 +275,13 @@ def validate_indicator(
         # and someone should look.
         return CurationTier.CURATED, outcomes
 
+    # The stationarity check does not gate the tier: its remedy is removing
+    # the contradicted prior (validate_registry does), and demotion would
+    # evict an indicator whose values and units are fine over a label that
+    # is merely advisory.
+    gating = [o for o in outcomes if o.name != "stationarity"]
     return (
-        CurationTier.VALIDATED if all(o.passed for o in outcomes) else CurationTier.PROPOSED
+        CurationTier.VALIDATED if all(o.passed for o in gating) else CurationTier.PROPOSED
     ), outcomes
 
 
@@ -235,8 +305,11 @@ def validate_registry(
             report.no_data += 1
             continue
 
-        values = grouped.get_group(ident)["value"]
-        tier, outcomes = validate_indicator(indicator, values, int(entity_counts[ident]))
+        group = grouped.get_group(ident)
+        values = group["value"]
+        tier, outcomes = validate_indicator(
+            indicator, values, int(entity_counts[ident]), frame=group
+        )
         failed = [o.name for o in outcomes if not o.passed]
         for name in failed:
             report.failures[name] = report.failures.get(name, 0) + 1  # type: ignore[union-attr]
@@ -252,16 +325,27 @@ def validate_registry(
             note="; ".join(o.detail for o in outcomes if not o.passed)[:400],
         )
 
-        # A failing check strips the unit whether or not the tier moved.
-        # Metadata known to contradict its own data is worse than none: it
-        # passes dimensional checks it never actually earned, and an indicator
-        # already sitting at PROPOSED is no less wrong for having been there
-        # before the check ran.
-        strip = bool(failed) and tier is CurationTier.PROPOSED
-        if strip:
-            updated.add(replace(indicator, curation=tier, unit=None, aggregation_rule=None))
-        elif tier is not indicator.curation:
-            updated.add(replace(indicator, curation=tier))
+        # Contradicted metadata is REMOVED, never flipped to the opposite
+        # claim -- and only the metadata the failing check actually impugns.
+        # A unit-check failure strips the unit: metadata known to contradict
+        # its own data is worse than none, since it passes dimensional checks
+        # it never earned. A stationarity contradiction resets the prior to
+        # UNKNOWN and touches nothing else: a wrong prior says nothing about
+        # whether "% of GDP" is true, and stripping the unit for it would
+        # throw away validated metadata on an adjacent grievance.
+        changes: dict[str, object] = {}
+        if tier is not indicator.curation:
+            changes["curation"] = tier
+        if tier is CurationTier.PROPOSED and UNIT_CHECKS & set(failed):
+            changes["unit"] = None
+            changes["aggregation_rule"] = None
+        if (
+            "stationarity" in failed
+            and indicator.curation is not CurationTier.CURATED
+        ):
+            changes["stationarity_prior"] = Stationarity.UNKNOWN
+        if changes:
+            updated.add(replace(indicator, **changes))  # type: ignore[arg-type]
 
         if tier is not indicator.curation:
             # Any downward move is a demotion, whether or not the indicator
